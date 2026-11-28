@@ -9,6 +9,10 @@ Set these through the Home Assistant app configuration UI:
 | `homeassistant_url` | Defaults automatically | Advanced override for the HA server this connector may reach. Normal installs use `http://homeassistant:8123`. No path, query, credentials, or fragment. |
 | `metrics_token` | 64 lowercase hexadecimal characters, or blank | Optional shared key for the Home Tunnel integration. Blank lets the app create a private key for its own dashboard automatically. |
 | `geolocation_lookup` | `false` by default | Enables city/region lookups for public caller IPs through ipapi.co (*Show city names*). The provider receives each IP looked up. Results are cached in memory for 24 hours, with a 200-new-IP daily cap. Countries don't use this. It can also be changed in the dashboard Settings page; changing this app option later resets the dashboard value. |
+| `forward_client_ip` | `false` by default | Sends each visitor's real address to Home Assistant as `X-Forwarded-For`, so *Local network only* users, login bans and logs work correctly behind the tunnel. Needs a matching trusted-proxy setting in Home Assistant (the `172.30.32.0/23` add-on network, in *Settings → System → Network*) and relay 0.5.5 or later. The app's **Documentation** tab has the full setup. |
+| `websocket_limit_mb` | `8` by default (1–8) | Largest single WebSocket message the tunnel passes. Large frontend replies, such as the add-on store catalogue, need headroom here; lower it only to cap memory use. |
+| `request_limit_mb` | `4` by default (1–4) | Largest request body the tunnel passes. |
+| `response_limit_mb` | `64` by default (1–64) | Largest response the tunnel passes. |
 
 Caller IP history is stored in the app's private state for up to 30 days and capped at 2,048 addresses. The Activity page can search and filter callers and clear the stored history. *Signed in to HA* is recorded only after the connector observes Home Assistant's `auth_ok` WebSocket response; *No sign-in seen* means no such response was observed.
 
