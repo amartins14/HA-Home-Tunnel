@@ -100,7 +100,7 @@ Set these on the app's **Configuration** tab. Most installs never need to.
 | --- | --- | --- |
 | `homeassistant_url` | `http://homeassistant:8123` | The only Home Assistant address the connector may reach. Origin only: no path or credentials. Changing it restarts the connector. |
 | `metrics_token` | empty | A 64-character hex key for the optional Home Tunnel integration. Leave empty unless you use the integration; the dashboard makes its own private key. |
-| `forward_client_ip` | `false` | Tell Home Assistant each visitor's real address (see below). Turn on only after the `http:` settings below are in place. |
+| `forward_client_ip` | `false` | Tell Home Assistant each visitor's real address (see below). Turn on only after Home Assistant trusts this add-on network as a proxy (see below). |
 | `geolocation_lookup` | `false` | The starting value of *Show city names* (ipapi.co lookups). Countries don't depend on it. Changing this option later overrides the dashboard setting. |
 | `websocket_limit_mb` | `8` | Largest single WebSocket message the tunnel passes (1–8 MB). Big frontend replies, such as the add-on store catalogue, need headroom here; lower it only to cap memory use. |
 | `request_limit_mb` | `4` | Largest request body the tunnel passes (1–4 MB). |
@@ -113,26 +113,41 @@ Without this, Home Assistant sees every visitor through the tunnel as this app's
 only* can still sign in through the tunnel**, Home Assistant's own login ban would block the app
 (and so everyone outside), and HA's logs and sessions show the app instead of the visitor.
 
-1. Find the app's address: Home Assistant's *Settings → People → (user) → sessions* or the
-   `last_used_ip` of a session made through the tunnel. Add-ons are on `172.30.32.0/23`.
-2. Add to `configuration.yaml` and restart Home Assistant:
+1. **Tell Home Assistant to trust the add-on network as a proxy.** On recent Home Assistant this
+   lives in the UI, under *Settings → System → Network → HTTP server → Reverse proxy* (the `http:`
+   block in `configuration.yaml` is migrated and then ignored there, and a repair reminds you to
+   remove it):
+
+   - Turn on **Trust X-Forwarded-For**.
+   - Add the add-on network **`172.30.32.0/23`** as a trusted proxy. Use this whole range, not the
+     app's single address: depending on how the connector reaches Home Assistant (for example a
+     `homeassistant_url` pointing at your host's own LAN address rather than the internal
+     `homeassistant` name), the request can arrive from another address in that range, and a
+     single-host entry then rejects every forwarded request with HTTP 400.
+   - Save. Home Assistant restarts and then asks you to **confirm** the change — it reverts
+     automatically after a few minutes if you don't, so make sure you confirm it. (An unconfirmed,
+     silently-reverted change is the usual reason forwarding "stops working".)
+
+   On older Home Assistant without that UI, put the same thing in `configuration.yaml` and restart:
 
    ```yaml
    http:
      use_x_forwarded_for: true
      trusted_proxies:
-       - 172.30.33.2   # this app; or 172.30.32.0/23 for the add-on network
+       - 172.30.32.0/23   # the add-on network
    ```
 
-3. Update this app to 0.7.11 or later **first**, then install relay 0.5.5 or later. Relay 0.5.5
-   sends a field that apps before 0.7.10 refuse, so in the other order every request fails until
-   the app catches up. (0.7.10 accepts the field but doesn't apply the option; use 0.7.11.)
-4. Turn on `forward_client_ip` on the **Configuration** tab. The app restarts its connection.
+2. Update this app to 0.7.11 or later **first**, then install relay 0.5.5 or later. Relay 0.5.5
+   sends the visitor's address on every request, not only on WebSockets — the HTTP login flow is
+   where a *Local network only* user is checked, so WebSocket-only forwarding isn't enough. It also
+   sends a field that apps before 0.7.10 refuse, so in the other order every request fails until the
+   app catches up. (0.7.10 accepts the field but doesn't apply the option; use 0.7.11.)
+3. Turn on `forward_client_ip` on the **Configuration** tab. The app restarts its connection.
 
 Check: sign in from outside your network; the new session's address should be your phone's, and a
 *Local network only* user should be refused. The relay takes the address from the connection,
 never from a header, so it can't be faked by a visitor. Trusting the whole add-on network also
-trusts other add-ons to report addresses, so prefer the app's own address.
+trusts the other add-ons on it to claim an address, so run only add-ons you trust.
 
 ## Optional integration
 

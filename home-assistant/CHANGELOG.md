@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.13
+
+- Documentation: clearer setup for forwarding visitors' real address. Set the trusted proxy in Home Assistant's **Settings → System → Network** (the `http:` block in `configuration.yaml` is migrated and ignored on recent Home Assistant), trust the whole `172.30.32.0/23` add-on network rather than a single address, and confirm the change when Home Assistant prompts so it isn't auto-reverted. Relay unchanged (0.5.5).
+
 ## 0.7.12
 
 - `forward_client_ip` takes effect: 0.7.11 still couldn’t read the option, because the service also runs without root. The add-on now reads it (and the size limits) as root at start-up.
