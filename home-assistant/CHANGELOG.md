@@ -2,6 +2,11 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.20
+
+- The setup screen moves into a real Home Assistant panel. Add the **Home Tunnel** integration (Settings › Devices & services) and manage everything — status, forwarding, blocks, country rules, notifications and pairing — from the **Home Tunnel** page in the sidebar, built with Home Assistant's own controls so it follows your theme exactly. The add-on's own setup page is now a short pointer to that panel.
+- The add-on's management API accepts the existing metrics token (in addition to the unchanged ingress-only check), so the integration's admin-only panel can drive it over the connection it already uses. Nothing about the ingress path changes.
+
 ## 0.7.19
 
 - The setup page now uses ha-panel-kit 0.4.1 (MIT), bundled inline in the page, so it still needs no extra files and keeps its strict Content-Security-Policy.
