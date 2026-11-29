@@ -4,7 +4,7 @@
 // tab by tab — Overview is live; the others are being moved over.
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
-  dropdown, numberField, textField, ask, helpLabel,
+  dropdown, numberField, textField, ask, helpLabel, toggleGroup,
 } from './ha-panel-kit-0.5.3/index.js';
 
 const TABS = [
@@ -36,11 +36,38 @@ const SUPPORT_CSS = `
   .ht-banner.ok { background: rgba(var(--rgb-success-color), .15); }
   .ht-banner.error { background: rgba(var(--rgb-error-color), .15); color: var(--error-color); }
   .ht-muted { color: var(--secondary-text-color); padding: 8px 0; }
+  .ht-title { font-weight: 500; }
+  .ht-cols2 > .ht-span2 { grid-column: 1 / -1; }
+  .ht-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+  .ht-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--secondary-background-color); color: var(--secondary-text-color); }
+  .ht-chip.ok { background: rgba(var(--rgb-success-color), .15); color: var(--success-color); }
+  .ht-chip.bad { background: rgba(var(--rgb-error-color), .15); color: var(--error-color); }
+  .ht-chip.info { background: rgba(var(--rgb-primary-color), .15); color: var(--primary-color); }
+  .ht-chipx { border: 0; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1; padding: 0 0 0 4px; cursor: pointer; }
+  .ht-cc { display: inline-block; min-width: 22px; padding: 0 3px; border-radius: 4px; border: 1px solid currentColor; font-family: var(--code-font-family, monospace); font-size: 11px; font-weight: 600; text-align: center; }
+  .ht-count { font-weight: 600; margin-left: 2px; }
 `;
 
 const BLOCK_DURATIONS = [
   ['60', '1 hour'], ['1440', '1 day'], ['10080', '1 week'], ['43200', '30 days'], ['', 'Until I unblock it'],
 ];
+const COUNTRY_MODES = [['off', 'Off'], ['block', 'Block these'], ['allow', 'Only allow these']];
+const TRAVEL_DAYS = [['1', '1 day'], ['3', '3 days'], ['7', '1 week'], ['14', '2 weeks'], ['30', '30 days'], ['90', '90 days']];
+const COUNTRY_CODES = ('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ ' +
+  'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF ' +
+  'GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW ' +
+  'KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL ' +
+  'NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST ' +
+  'SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW').split(' ');
+let _regionNames = null;
+try { _regionNames = new Intl.DisplayNames([navigator.language || 'en', 'en'], { type: 'region' }); } catch (err) { /* older browser */ }
+const countryName = (code) => { try { return _regionNames?.of(code) || code; } catch (err) { return code; } };
+const countryTag = (code) => (/^[A-Z]{2}$/.test(code || '') ? el('span', { class: 'ht-cc' }, code) : null);
+const countriesReady = (s) => !!(s?.country_db?.available || s?.geolocation_enabled);
+const nameList = (codes) => {
+  const names = codes.map(countryName);
+  return names.length <= 1 ? (names[0] || '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+};
 
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
@@ -81,6 +108,7 @@ class HomeTunnelPanel extends HTMLElement {
       tab: (location.hash.slice(1) || 'overview'),
       status: null, telemetry: null, blocks: null, error: null, message: null, busy: false,
       blockCidr: '', blockMinutes: '1440', lockdownDraft: null, open: {},
+      travelPick: '', travelDays: '7',
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -267,11 +295,14 @@ class HomeTunnelPanel extends HTMLElement {
     });
   }
 
-  // ----- Security (blocks, automatic lockdown; country rule + travel next) -----
+  // ----- Security (blocks, automatic lockdown, country rule, travel) -----
   _security() {
     const cards = [this._blocks(), this._lockdown()];
     const auto = this._automatic();
     if (auto) cards.push(auto);
+    const country = this._countryRule();
+    country.classList?.add('ht-span2');
+    cards.push(country);
     return [el('div', { class: 'ht-cols2' }, ...cards.filter(Boolean))];
   }
 
@@ -356,6 +387,106 @@ class HomeTunnelPanel extends HTMLElement {
 
   async _saveLockdown(value) {
     await this._act(async () => { await this._api('POST', 'settings', { lockdown: value }); this._state.lockdownDraft = null; }, 'Lockdown settings saved.');
+  }
+
+  // ----- Country rule + travel -----
+  _countryRule() {
+    const s = this._state.status;
+    const c = s.countries || { mode: 'off', codes: [], minutes: 43200 };
+    const help = 'Checks each request’s country as it arrives and denies it right away. It never adds per-address blocks, and uses the offline country database.';
+    if (!countriesReady(s)) {
+      return card({ title: 'Country rule', help },
+        el('div', { class: 'ht-muted' }, 'Starts working once the country database has downloaded. Its status is in Settings.'));
+    }
+    const allow = c.mode === 'allow';
+    const m = this._state.telemetry?.available ? this._state.telemetry.metrics : null;
+    const counts = m?.country_denial_counts || {};
+    const totalDenied = num(m?.country_denied_total);
+    const summary = c.mode === 'off' ? 'Off. Nothing is blocked by country.'
+      : !c.codes.length ? 'Add the countries to block.'
+      : c.mode === 'block' ? `Blocking ${nameList(c.codes)}. Every other country gets through.`
+      : `Only ${nameList(c.codes)} ${c.codes.length === 1 ? 'gets' : 'get'} through. Every other country is blocked.`;
+    const listLabel = allow ? 'Allowed countries' : c.mode === 'block' ? 'Blocked countries' : 'Saved countries, not applied while the rule is off';
+    const effectText = c.mode === 'off' ? null
+      : totalDenied ? `${fmt(totalDenied)} ${totalDenied === 1 ? 'request' : 'requests'} blocked by this rule since the app started.`
+      : 'No requests have been blocked by this rule yet.';
+    const add = (code) => { if (code) this._saveCountries({ ...c, codes: [...c.codes, code] }); };
+    const available = COUNTRY_CODES.filter((code) => !c.codes.includes(code))
+      .map((code) => ({ value: code, label: `${countryName(code)} (${code})` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const chips = c.codes.map((code) => el('span', { class: `ht-chip ${allow ? 'ok' : c.mode === 'block' ? 'bad' : ''}` },
+      countryTag(code), countryName(code),
+      (!allow && counts[code]) ? el('span', { class: 'ht-count' }, fmt(counts[code])) : null,
+      el('button', { class: 'ht-chipx', type: 'button', 'aria-label': `Remove ${countryName(code)}`, disabled: this._state.busy, onClick: () => this._removeCountry(c, code) }, '×')));
+    return card({ title: 'Country rule', help },
+      el('div', { class: 'ht-sub', style: 'padding:0 0 8px' }, summary),
+      el('div', { class: 'ht-row' }, toggleGroup({
+        options: COUNTRY_MODES.map(([value, label]) => ({ value, label })),
+        value: c.mode, disabled: this._state.busy, label: 'Country rule', onChange: (mode) => this._switchMode(c, mode),
+      })),
+      el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-sub', style: 'margin:0 0 6px' }, listLabel),
+        el('div', { class: 'ht-chips' }, ...chips,
+          dropdown({ options: available, value: '', disabled: this._state.busy,
+            placeholder: allow ? '+ Allow a country' : c.mode === 'block' ? '+ Block a country' : '+ Add a country', onChange: add })),
+        effectText ? el('div', { class: 'ht-sub', style: 'margin-top:8px' }, effectText) : null)),
+      c.mode !== 'off' ? this._travel() : null);
+  }
+
+  async _switchMode(c, mode) {
+    if (mode === c.mode) return;
+    if (mode === 'allow' && !c.codes.length) { this._say('Add the countries to allow first, then pick Only allow these.', true); return; }
+    await this._saveCountries({ ...c, mode });
+  }
+
+  async _removeCountry(c, code) {
+    const codes = c.codes.filter((x) => x !== code);
+    if (c.mode === 'allow' && !codes.length) {
+      if (!await this._ask(`${countryName(code)} is the only allowed country. Removing it turns the country rule off.`,
+        { title: 'Turn the country rule off?', confirm: 'Remove' })) return;
+      await this._saveCountries({ ...c, codes, mode: 'off' });
+      return;
+    }
+    await this._saveCountries({ ...c, codes });
+  }
+
+  async _saveCountries(value) {
+    // Note: the ingress dashboard also warned here when a change would block your own
+    // country or signed-in callers; that needs the client geolocation cache, ported with Locations.
+    await this._act(async () => { await this._api('POST', 'settings', { countries: value }); }, 'Country rule saved.');
+  }
+
+  _travel() {
+    const travel = (this._state.status.travel || []).filter((t) => t.until * 1000 > Date.now());
+    const options = COUNTRY_CODES.filter((code) => !travel.some((t) => t.code === code))
+      .map((code) => ({ value: code, label: `${countryName(code)} (${code})` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const left = (t) => `${duration(t.until - Date.now() / 1000)} left`;
+    return el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' },
+      el('div', { class: 'ht-title' }, 'Travel mode'),
+      el('div', { class: 'ht-sub' }, travel.length
+        ? 'The rule doesn’t block these countries until their time runs out.'
+        : 'Going away? Let a country through for a while; it turns itself off.'),
+      travel.length ? el('div', { class: 'ht-chips' }, ...travel.map((t) => el('span', { class: 'ht-chip info' },
+        countryTag(t.code), `${countryName(t.code)} · ${left(t)}`,
+        el('button', { class: 'ht-chipx', type: 'button', 'aria-label': `End travel mode for ${countryName(t.code)}`, disabled: this._state.busy,
+          onClick: () => this._saveTravel(travel.filter((x) => x.code !== t.code), `Travel mode for ${countryName(t.code)} ended.`) }, '×')))) : null,
+      el('div', { class: 'ht-row', style: 'gap:8px;flex-wrap:wrap;border:0;padding:8px 0 0' },
+        dropdown({ options, value: this._state.travelPick || '', placeholder: 'Pick a country…', disabled: this._state.busy, onChange: (v) => { this._state.travelPick = v; } }),
+        dropdown({ options: TRAVEL_DAYS.map(([value, label]) => ({ value, label })), value: this._state.travelDays, label: 'For how long', disabled: this._state.busy, onChange: (v) => { this._state.travelDays = v; } }),
+        button('Let through', { disabled: this._state.busy, onClick: () => this._letThrough(travel) }))));
+  }
+
+  _letThrough(travel) {
+    const code = this._state.travelPick;
+    if (!code) { this._say('Pick the country you’re going to.', true); return; }
+    const until = Math.floor(Date.now() / 1000) + Number(this._state.travelDays) * 86400;
+    this._state.travelPick = '';
+    this._saveTravel([...travel.filter((t) => t.code !== code), { code, until }], `${countryName(code)} is let through.`);
+  }
+
+  async _saveTravel(travel, done) {
+    await this._act(async () => { await this._api('POST', 'settings', { travel }); }, done);
   }
 }
 
