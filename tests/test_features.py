@@ -269,12 +269,13 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
     def test_write_country_policy_publishes_only_the_rule(self):
         with tempfile.TemporaryDirectory() as directory:
             policy_path, settings_path = Path(directory) / "country-policy.json", Path(directory) / "settings.json"
+            until = int(time.time()) + 3 * 86400  # within the 90-day travel limit, so it's kept
             settings_path.write_text(json.dumps({"countries": {"mode": "block", "codes": ["RU", "DE"], "minutes": 60},
-                                                 "travel": [{"code": "ES", "until": 9999999999}]}))
+                                                 "travel": [{"code": "ES", "until": until}]}))
             with patch.object(service, "COUNTRY_POLICY", policy_path), patch.object(service, "SETTINGS", settings_path):
                 service.write_country_policy()
             self.assertEqual(json.loads(policy_path.read_text()),
-                             {"mode": "block", "codes": ["DE", "RU"], "travel": [{"code": "ES", "until": 9999999999}]})
+                             {"mode": "block", "codes": ["DE", "RU"], "travel": [{"code": "ES", "until": until}]})
 
     def test_country_guard_reloads_policy_and_fails_safe(self):
         with tempfile.TemporaryDirectory() as directory:
