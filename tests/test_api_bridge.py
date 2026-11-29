@@ -2,15 +2,21 @@
 import os
 from pathlib import Path
 import sys
+import types
 import unittest
-
-from aiohttp.test_utils import make_mocked_request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "home-assistant" / "connector")]
 import service
 
 TOKEN = "a" * 64
+SUPERVISOR = "172.30.32.2"
+
+
+def request(path, token=None, remote="203.0.113.5"):
+    """A minimal stand-in: ingress_only/valid_api_token read only path, headers, remote."""
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return types.SimpleNamespace(path=path, headers=headers, remote=remote)
 
 
 class ApiTokenBridgeTests(unittest.TestCase):
@@ -20,33 +26,30 @@ class ApiTokenBridgeTests(unittest.TestCase):
     def tearDown(self):
         os.environ.pop("HOME_TUNNEL_METRICS_TOKEN", None)
 
-    def _req(self, path, token=None, remote="10.0.0.5"):
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        return make_mocked_request("GET", path, headers=headers, remote=remote)
-
     def test_supervisor_ingress_peer_still_allowed(self):
-        self.assertTrue(service.ingress_only(self._req("/api/status", remote="172.30.32.2")))
+        self.assertTrue(service.ingress_only(request("/api/status", remote=SUPERVISOR)))
 
     def test_valid_token_allowed_on_api(self):
-        self.assertTrue(service.valid_api_token(self._req("/api/status", token=TOKEN)))
+        self.assertTrue(service.valid_api_token(request("/api/status", token=TOKEN)))
 
     def test_token_only_covers_api_paths(self):
         # The setup page and anything outside /api are not reachable with the token.
-        self.assertFalse(service.valid_api_token(self._req("/", token=TOKEN)))
+        self.assertFalse(service.valid_api_token(request("/", token=TOKEN)))
 
     def test_wrong_token_rejected(self):
-        self.assertFalse(service.valid_api_token(self._req("/api/status", token="b" * 64)))
+        self.assertFalse(service.valid_api_token(request("/api/status", token="b" * 64)))
 
     def test_malformed_token_rejected(self):
-        self.assertFalse(service.valid_api_token(self._req("/api/status", token="not-a-hex-token")))
+        self.assertFalse(service.valid_api_token(request("/api/status", token="not-a-hex-token")))
 
     def test_no_auth_rejected(self):
-        self.assertFalse(service.valid_api_token(self._req("/api/status")))
+        self.assertFalse(service.valid_api_token(request("/api/status")))
 
-    def test_non_ingress_without_token_is_forbidden_overall(self):
+    def test_non_ingress_without_token_is_forbidden(self):
         # Neither the Supervisor peer nor a valid token -> the middleware must refuse.
-        self.assertFalse(service.ingress_only(self._req("/api/status")))
-        self.assertFalse(service.valid_api_token(self._req("/api/status")))
+        req = request("/api/status")
+        self.assertFalse(service.ingress_only(req))
+        self.assertFalse(service.valid_api_token(req))
 
 
 if __name__ == "__main__":
