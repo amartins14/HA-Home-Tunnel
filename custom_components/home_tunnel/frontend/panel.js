@@ -70,6 +70,9 @@ const SUPPORT_CSS = `
   .ht-kv .ht-title.bad { color: var(--error-color); }
   .ht-kv .ht-title.warn { color: var(--warning-color); }
   .ht-group { padding: 14px 0 4px; font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; color: var(--secondary-text-color); border-top: 1px solid var(--divider-color); margin-top: 8px; }
+  .ht-code { display: block; margin: 8px 0; padding: 12px; border-radius: 8px; background: var(--secondary-background-color); font-family: var(--code-font-family, monospace); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+  .ht-notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--divider-color); }
+  .ht-notice:first-child { border-top: 0; }
 `;
 
 const BLOCK_DURATIONS = [
@@ -183,6 +186,7 @@ class HomeTunnelPanel extends HTMLElement {
       blockCidr: '', blockMinutes: '1440', lockdownDraft: null, open: {},
       travelPick: '', travelDays: '7', targets: null, geoSaving: false,
       query: '', filter: 'all', callerShown: 25, view: 'callers', problems: false, caller: null,
+      publicUrl: '', setupMessage: '',
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -281,7 +285,7 @@ class HomeTunnelPanel extends HTMLElement {
       body.push(card({ title: 'Home Tunnel' },
         el('div', { class: 'ht-muted' }, st.error ? `Couldn't load Home Tunnel: ${st.error}` : 'Loading…')));
     } else if (st.tab === 'overview') {
-      body.push(...this._overview());
+      body.push(...(st.status.paired ? this._overview() : this._setup()));
     } else if (st.tab === 'security') {
       body.push(...this._security());
     } else if (st.tab === 'settings') {
@@ -329,44 +333,68 @@ class HomeTunnelPanel extends HTMLElement {
     const m = this._state.telemetry?.available ? this._state.telemetry.metrics : null;
     const tunnel = this._tunnelState();
 
-    const statusCard = card({ title: 'Status' },
-      el('div', { class: 'ht-row' },
-        el('span', { class: 'ht-pill' }, el('span', { class: `ht-dot ${tunnel.tone}` }), tunnel.title)),
-      el('div', { class: 'ht-row' },
-        el('div', { class: 'ht-grow' }, 'Forwarding',
-          el('div', { class: 'ht-sub' }, s.forwarding_enabled ? 'On: the public URL reaches Home Assistant.' : 'Off: the public URL does not reach Home Assistant.')),
-        switchToggle({
-          checked: !!s.forwarding_enabled,
-          label: 'Forwarding',
-          onChange: (on) => this._act(() => this._api('POST', on ? 'enable' : 'disable'), on ? 'Forwarding on.' : 'Forwarding off.'),
-        })),
-      el('div', { class: 'ht-row' },
-        el('div', { class: 'ht-grow' }, 'Public URL',
-          el('div', { class: 'ht-sub ht-mono' }, s.relay_url || '—'))),
-      el('div', { class: 'ht-row' },
-        el('div', { class: 'ht-grow' }, 'Versions',
-          el('div', { class: 'ht-sub' }, `Relay ${s.relay_version || '—'} · app ${s.home_tunnel_version || '—'}`))),
-    );
+    const health = s.relay_health || {};
+    const sync = this._state.blocks?.sync;
+    const latestDev = /-dev(?:\.|$)/i.test(s.latest_relay_version || '');
+    const forwardingSub = !s.connected && !s.forwarding_enabled ? 'Available once the connector is connected.'
+      : s.forwarding_enabled && !s.connected ? 'On, but the connector is offline, so outside requests fail.'
+      : s.forwarding_enabled ? 'On: the public URL reaches Home Assistant.'
+      : 'Off: the relay answers, but nothing reaches Home Assistant.';
+    const kv = (label, value, tone) => (value != null ? el('div', {}, el('div', { class: 'ht-sub', style: 'margin:0' }, label),
+      el('div', { class: `ht-title ${tone || ''}` }, value)) : null);
 
-    const cards = [statusCard];
+    const statusCard = card({ title: tunnel.title },
+      this._toggleRow(helpLabel('Forwarding', 'Lets the relay’s public URL reach Home Assistant. With it off, the relay still answers but nothing reaches Home Assistant.'),
+        forwardingSub, !!s.forwarding_enabled,
+        (on) => this._act(() => this._api('POST', on ? 'enable' : 'disable'), on ? 'Forwarding on.' : 'Forwarding off.'),
+        this._state.busy || (!s.connected && !s.forwarding_enabled)),
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Public URL'), el('div', { class: 'ht-sub ht-mono' }, s.relay_url || '—')),
+        s.relay_url ? el('div', { class: 'ht-side' },
+          button('Copy', { appearance: 'plain', onClick: () => this._copy(s.relay_url, 'Public URL') }),
+          el('a', { class: 'ht-link', href: s.relay_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open')) : null),
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Versions'), el('div', { class: 'ht-sub' }, `Relay ${s.relay_version || '—'} · app ${s.home_tunnel_version || '—'}`))),
+      m ? this._more('details', el('div', { class: 'ht-title' }, 'Connection details'),
+        el('div', { class: 'ht-kv' },
+          kv('Connector', s.connected ? 'Connected' : (s.error || 'Reconnecting…'), s.connected ? '' : 'bad'),
+          kv('Public health check', m.public_reachable ? 'Passing' : s.forwarding_enabled ? 'Failing' : 'Paused', m.public_reachable || !s.forwarding_enabled ? '' : 'warn'),
+          m.uptime_seconds != null ? kv('Uptime', duration(m.uptime_seconds)) : null,
+          kv('Automatic reconnects', fmt(m.automatic_reconnects)),
+          kv('Callers, last 15 min', fmt(m.unique_ips_15m)),
+          kv('Signed-in sessions', fmt(m.authenticated_connections)),
+          kv('Denied, last 5 min', fmt(m.denied_5m), num(m.denied_5m) >= 10 ? 'warn' : ''),
+          kv('Server errors, last 5 min', fmt(m.failures_5m), num(m.failures_5m) >= 5 ? 'warn' : ''),
+          kv('Audit log', m.audit_healthy === false ? 'Not writing' : 'OK', m.audit_healthy === false ? 'warn' : ''))) : null);
+
+    const issues = Array.isArray(m?.risk_issues) ? m.risk_issues : [];
+    const notices = [
+      issues.length ? { title: 'Needs attention', sub: issues.join(' '), tone: 'warn', go: 'activity' } : null,
+      health.certificate_error ? { title: health.certificate_error === 'not_trusted' ? 'The relay’s HTTPS certificate isn’t trusted' : 'Couldn’t check the relay’s HTTPS certificate',
+        sub: health.certificate_error === 'not_trusted' ? 'Browsers will warn visitors. Renew or fix the certificate on the IIS host.' : 'The relay didn’t answer the last certificate check.', tone: 'bad' } : null,
+      typeof health.certificate_days_left === 'number' && health.certificate_days_left < 14
+        ? { title: health.certificate_days_left < 0 ? 'The relay’s HTTPS certificate has expired' : `The relay’s HTTPS certificate expires in ${plural(health.certificate_days_left, 'day')}`, sub: 'Renew it on the IIS host before it runs out.', tone: 'warn' } : null,
+      sync && sync.ok === false && (this._state.blocks?.blocks || []).length ? { title: 'Blocked addresses aren’t enforced',
+        sub: sync.error === 'relay_too_old' ? 'The relay is too old to enforce blocks. Update it to 0.5.0 or newer.' : 'The relay couldn’t be reached to update its block list. Retrying.', tone: 'warn' } : null,
+      s.rotation_pending ? { title: 'Key rotation is finishing', sub: 'The relay hasn’t confirmed the new connector key yet. Both keys work until it does.', tone: 'warn' } : null,
+      s.relay_update_available && !latestDev ? { title: `Relay ${s.latest_relay_version} is available`, sub: `Your relay runs ${s.relay_version}. It’s updated by hand on the IIS host.`, tone: 'info', go: 'settings' } : null,
+    ].filter(Boolean);
+    const noticeCard = notices.length ? card({ title: 'Notices' }, ...notices.map((n) => el('div', { class: 'ht-notice' },
+      el('span', { class: `ht-dot ${n.tone === 'info' ? '' : n.tone}` }),
+      el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, n.title), n.sub ? el('div', { class: 'ht-sub' }, n.sub) : null),
+      n.go ? button(n.go === 'activity' ? 'Activity' : 'Details', { appearance: 'plain', onClick: () => this._setTab(n.go) }) : null))) : null;
+
+    const cards = [];
+    if (noticeCard) cards.push(noticeCard);
+    cards.push(statusCard);
     if (m) {
       cards.push(card({ title: 'Traffic' },
         el('div', { class: 'ht-tiles' },
           this._tile('Requests', `${fmt(m.requests_per_minute, 1)}/min`),
           this._tile('Latency', `${fmt(m.recent_latency_ms)} ms`),
           this._tile('Denied and errors', `${fmt((m.denied_5m || 0) + (m.failures_5m || 0))}/5 min`),
-          this._tile('Data out', `${fmt(m.http_kib_per_second, 1)} KiB/s`),
-        )));
+          this._tile('Data out', `${fmt(m.http_kib_per_second, 1)} KiB/s`))));
     }
-    const blocks = this._state.blocks?.blocks || [];
-    if (blocks.length) {
-      const newest = blocks.reduce((a, b) => (b.created > a.created ? b : a));
-      cards.push(card({ title: blocks.length > 1 ? `Blocked addresses · ${blocks.length}` : 'Blocked addresses' },
-        el('div', { class: 'ht-row' },
-          el('div', { class: 'ht-grow' }, el('span', { class: 'ht-mono' }, newest.cidr),
-            el('div', { class: 'ht-sub' }, [newest.reason, newest.created ? ago(new Date(newest.created * 1000).toISOString()) : ''].filter(Boolean).join(' · '))))));
-    }
-
     return [el('div', { class: 'ht-cols2' }, ...cards)];
   }
 
@@ -928,6 +956,60 @@ class HomeTunnelPanel extends HTMLElement {
   _exportRequests(m) {
     downloadCsv('requests', ['time', 'ip', 'method', 'path', 'status', 'duration_ms'],
       (m.recent_requests || []).slice().reverse().map((e) => [e.observed_at, e.ip, e.method, e.route, e.status, e.duration_ms]));
+  }
+
+  async _copy(text, what) {
+    try { await navigator.clipboard.writeText(text); this._say(`${what} copied.`); }
+    catch (err) { this._say('Couldn’t copy', true); }
+  }
+
+  // ----- Setup / pairing (not paired yet) -----
+  _setup() {
+    const s = this._state.status;
+    const stage = s.pairing_pending ? 3 : s.claim_ready ? 2 : 1;
+    const expires = s.pairing_expires_in ? `The code expires in ${duration(s.pairing_expires_in)}.` : '';
+    const out = [el('div', { class: 'ht-sub', style: 'padding:0 4px 12px' },
+      'Home Tunnel opens an outgoing connection from Home Assistant to a relay you host, so you can reach Home Assistant from outside without opening ports. Home Assistant still handles sign-in, MFA and permissions.')];
+    if (s.error && !s.pairing_pending) out.push(el('div', { class: 'ht-banner error' }, s.error));
+    out.push(card({ title: 'Set up your relay' },
+      el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-title' }, '1. Create a setup code'),
+        el('div', { class: 'ht-sub' }, 'A one-time code that proves this app and your relay belong together.')),
+        stage === 1 ? button('Create setup code', { appearance: 'filled', disabled: this._state.busy, onClick: () => this._generateCode() }) : this._chip('Done', 'ok')),
+      stage >= 2 ? el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-title' }, '2. Add its hash to the relay'),
+        el('div', { class: 'ht-sub' }, 'In the relay’s web.config, replace the empty HaTunnelBootstrapCodeHash line with this one. Keep it private.'),
+        s.bootstrap_snippet ? el('code', { class: 'ht-code' }, s.bootstrap_snippet) : null,
+        el('div', { class: 'ht-row', style: 'gap:8px;border:0;padding:8px 0 0' },
+          button('Copy line', { onClick: () => this._copy(s.bootstrap_snippet || '', 'web.config line') }),
+          button('Copy setup code', { appearance: 'plain', onClick: () => this._copy(s.setup_code || '', 'Setup code') }),
+          button('Make a new code', { appearance: 'plain', onClick: () => this._replaceCode() })),
+        expires ? el('div', { class: 'ht-sub' }, expires) : null)) : null,
+      stage >= 2 ? el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-title' }, '3. Connect to the relay'),
+        stage === 3
+          ? el('div', {}, el('div', { class: 'ht-sub' }, s.error ? 'Waiting to retry…' : 'Pairing with the relay. Keep this app running.'),
+              s.error ? el('div', { class: 'ht-sub bad' }, s.error) : null,
+              el('div', { style: 'padding-top:8px' }, button('Start over with a new code', { appearance: 'plain', onClick: () => this._replaceCode() })))
+          : el('div', {}, el('div', { class: 'ht-sub' }, 'Enter the relay’s public HTTPS address, with no path.'),
+              el('div', { class: 'ht-row', style: 'gap:8px;border:0;padding:8px 0 0' },
+                el('div', { class: 'ht-grow' }, textField({ type: 'url', value: this._state.publicUrl, placeholder: 'https://tunnel.example.com', onInput: (v) => { this._state.publicUrl = v; } })),
+                button('Pair', { appearance: 'filled', disabled: this._state.busy, onClick: () => this._pair() }))))) : null));
+    if (this._state.setupMessage) out.push(el('div', { class: 'ht-sub', style: 'padding:12px 4px' }, this._state.setupMessage));
+    return out;
+  }
+
+  async _generateCode() { this._state.setupMessage = ''; await this._act(() => this._api('POST', 'claim-code'), 'Setup code created. Add its hash to web.config next.'); }
+
+  async _replaceCode() {
+    if (!await this._ask('The old one stops working, so you’ll need to replace the hash in web.config again.', { title: 'Make a new setup code?', confirm: 'Make a new code', danger: false })) return;
+    await this._act(() => this._api('POST', 'claim-code'), 'New setup code created. Replace the hash in web.config.');
+  }
+
+  async _pair() {
+    const url = this._state.publicUrl.trim();
+    if (!url) { this._say('Enter the relay’s public URL.', true); return; }
+    await this._act(() => this._api('POST', 'pair', { public_url: url }), 'Pairing started.');
   }
 }
 
