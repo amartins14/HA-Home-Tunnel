@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.16
+
+- The **?** help icons now match the user's other apps: the same help-circle outline, the same size, and the same behaviour everywhere. Hover one (or focus it with the keyboard) to read the explanation; on a phone, tap to show it and tap away or scroll to close.
+
 ## 0.7.15
 
 - The dashboard uses the whole window on wider screens: **Overview**, **Security** and **Settings** lay their cards out in two columns on desktop and landscape tablets, while phones keep the single column.

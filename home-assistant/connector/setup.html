@@ -163,18 +163,17 @@
     .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px 16px;padding:4px 16px 16px}
     .tone-warn{color:var(--warning-color)}
     .tone-bad{color:var(--error-color)}
-    .tip{position:relative;display:inline-flex;vertical-align:middle;margin-left:6px}
-    .tip>button{border:0;background:none;padding:2px;margin:0;cursor:help;color:var(--secondary-text-color);display:inline-flex;border-radius:50%}
-    .tip:hover>button,.tip.open>button,.tip>button:focus-visible{color:var(--primary-color)}
-    .tip>button:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
-    .tip svg{width:17px;height:17px;fill:currentColor;display:block}
-    .tip-text{display:none;position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,70vw);
-      padding:10px 12px;border-radius:8px;background:var(--card-background-color);border:1px solid var(--divider-color);
-      box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:13px;font-weight:400;line-height:1.45;color:var(--primary-text-color);
-      text-transform:none;letter-spacing:normal;white-space:normal;text-align:left}
-    /* Rich tooltip on hover (pointer devices); .open is driven by JS for touch and keyboard. */
-    @media (hover:hover){.tip:hover .tip-text{display:block}}
-    .tip.open .tip-text,.tip>button:focus-visible~.tip-text{display:block}
+    /* Shared "?" help icon (cross-app spec). Label + icon in one inline-flex wrapper; floating
+       tooltip (.tip) is appended to <body> and positioned by JS. Hex values are fallbacks only. */
+    .hl{display:inline-flex;align-items:center;gap:6px;max-width:100%;vertical-align:top}
+    .hl>span{min-width:0}
+    .help{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:50%;background:none;color:var(--secondary-text-color,#727272);cursor:pointer;-webkit-tap-highlight-color:transparent}
+    .help svg{display:block;width:18px;height:18px;fill:currentColor}
+    .help::after{content:'';position:absolute;inset:-11px}
+    .help:hover{color:var(--primary-color,#03a9f4)}
+    .help:focus-visible{color:var(--primary-color,#03a9f4);outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px}
+    .tip{position:fixed;z-index:1000;pointer-events:none;width:min(300px,calc(100vw - 16px));box-sizing:border-box;padding:12px 14px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#212121);border:1px solid var(--divider-color,rgba(0,0,0,.12));border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-size:14px;line-height:1.45}
+    @media (prefers-color-scheme:dark){.help{color:var(--secondary-text-color,#9e9e9e)}.tip{background:var(--card-background-color,#1c1c1c);color:var(--primary-text-color,#e1e1e1);border-color:var(--divider-color,rgba(225,225,225,.12))}}
     details.more{border-top:1px solid var(--divider-color)}
     details.more>summary,details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}
     details.more>summary{padding:12px 16px;color:var(--primary-color);font-weight:500}
@@ -270,7 +269,8 @@
   ICONS.bell = 'M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21';
   ICONS.lock = 'M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z';
   ICONS.download = 'M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z';
-  ICONS.help = 'M15.07,11.25L14.17,12.17C13.45,12.89 13,13.5 13,15H11V14.5C11,13.39 11.45,12.39 12.17,11.67L13.41,10.41C13.78,10.05 14,9.55 14,9C14,7.89 13.1,7 12,7A2,2 0 0,0 10,9H8A4,4 0 0,1 12,5A4,4 0 0,1 16,9C16,9.88 15.64,10.67 15.07,11.25M13,19H11V17H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z';
+  // mdi:help-circle-outline — the cross-app shared "?" glyph.
+  ICONS.help = 'M11,18H13V16H11V18M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,6A4,4 0 0,0 8,10H10A2,2 0 0,1 12,8A2,2 0 0,1 14,10C14,12 11,11.75 11,15H13C13,12.75 16,12.5 16,10A4,4 0 0,0 12,6Z';
   const CHEVRON = 'M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z';
   const TABS = [['overview', 'Overview'], ['activity', 'Activity'], ['security', 'Security'], ['settings', 'Settings']];
   const WINDOWS = [[60, '1 h'], [360, '6 h'], [1440, '24 h']];
@@ -524,34 +524,60 @@
       options.map(([id, text]) => el('button', {type: 'button', 'aria-pressed': String(value === id), onclick: () => onChange(id)}, text)));
   }
   const chip = (text, tone = '', title) => el('span', {class: `chip${tone ? ` ${tone}` : ''}`, title}, text);
-  // A small "?" that reveals a longer explanation. Pointer devices show it on hover; touch shows it
-  // on tap and closes on the next tap or a scroll (handled by the delegated listeners in start()).
-  // Accepts (text) or (key, text) — any leading key is ignored, kept for older call sites.
+  // A label followed by the shared "?" help icon, in one inline-flex wrapper (cross-app spec).
+  // `label` is the visible text, `text` the explanation shown in the floating tooltip.
+  // helpTip(text)/helpTip(key, text) stay as aliases so older call sites keep working; they place
+  // the icon with no label, carrying only the explanation.
+  function helpLabel(label, text) {
+    return el('span', {class: 'hl'},
+      el('span', {}, label),
+      el('button', {type: 'button', class: 'help', 'aria-label': `About ${typeof label === 'string' ? label : ''}`,
+        'aria-description': text}, icon(ICONS.help)));
+  }
   function helpTip(a, b) {
     const text = b === undefined ? a : b;
-    return el('span', {class: 'tip'},
-      el('button', {type: 'button', 'aria-label': 'Help'}, icon(ICONS.help)),
-      el('span', {class: 'tip-text', role: 'note'}, text));
+    return el('button', {type: 'button', class: 'help', 'aria-label': 'Help', 'aria-description': text}, icon(ICONS.help));
   }
   const infoTip = helpTip;  // alias kept for existing call sites
 
-  // Touch/keyboard behaviour for the "?" tooltips. Hover is pure CSS; this adds tap-to-show on
-  // touch (closing on the next tap anywhere or on scroll) without pinning anything on a mouse click.
-  let openTip = null, lastPointerType = 'mouse';
-  function closeTip() { if (openTip) { openTip.classList.remove('open'); openTip = null; } }
-  document.addEventListener('pointerdown', e => {
-    lastPointerType = e.pointerType || 'mouse';
-    if (openTip && !openTip.contains(e.target)) closeTip();
-  }, true);
-  document.addEventListener('click', e => {
-    const tip = e.target.closest?.('.tip');
-    if (!tip || !e.target.closest('button')) return;
-    e.preventDefault(); e.stopPropagation();  // never toggle a wrapping label or clickable row
-    if (lastPointerType === 'mouse') { e.target.closest('button').blur(); return; }  // pointer devices use hover
-    if (openTip === tip) closeTip();
-    else { closeTip(); tip.classList.add('open'); openTip = tip; }
-  }, true);
-  window.addEventListener('scroll', closeTip, true);
+  // Floating "?" tooltip engine (cross-app spec): one tooltip at a time, appended to <body> and
+  // positioned by JS. Hover shows it on pointer devices; keyboard focus shows it; a mouse click
+  // never pins it; on touch a tap toggles it and the next tap anywhere or a scroll closes it.
+  let tip = null, touch = false;
+  function hideTip() { if (!tip) return; tip.off?.(); tip.node.remove(); tip = null; }
+  function showTip(btn, text, root = document.body) {
+    hideTip();
+    const r = btn.getBoundingClientRect(), w = Math.min(300, innerWidth - 16);
+    const n = document.createElement('div');
+    n.className = 'tip'; n.setAttribute('role', 'tooltip'); n.textContent = text;
+    n.style.left = Math.max(8, Math.min(r.left - 12, innerWidth - w - 8)) + 'px';
+    if (r.bottom < innerHeight * 0.6) n.style.top = (r.bottom + 8) + 'px';
+    else n.style.bottom = (innerHeight - r.top + 8) + 'px';
+    root.append(n); tip = {btn, node: n};
+  }
+  function wireHelp(btn, text, root) {
+    btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') showTip(btn, text, root); });
+    btn.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideTip(); });
+    btn.addEventListener('focus', () => { if (!touch) showTip(btn, text, root); });
+    btn.addEventListener('blur', () => { if (!touch) hideTip(); });
+    btn.addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; });
+    btn.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation(); if (!touch) return;
+      if (tip?.btn === btn) { hideTip(); return; }
+      showTip(btn, text, root);
+      const close = ev => { if (!ev.composedPath().includes(btn)) hideTip(); };
+      tip.off = () => { removeEventListener('pointerdown', close, true); removeEventListener('scroll', close, true); };
+      setTimeout(() => { if (tip?.btn === btn) { addEventListener('pointerdown', close, true); addEventListener('scroll', close, true); } }, 0);
+    });
+  }
+  // Wire every "?" button after a render; the explanation rides on aria-description.
+  function wireAllHelp() {
+    for (const btn of document.querySelectorAll('.help')) {
+      if (btn._wired) continue;
+      btn._wired = true;
+      wireHelp(btn, btn.getAttribute('aria-description') || '');
+    }
+  }
 
   // Lay a page's cards out in two columns on wide screens (a no-op container on phones).
   const cols2 = (...cards) => el('div', {class: 'cols2'}, cards);
@@ -567,6 +593,7 @@
       pendingRender = true; return;
     }
     pendingRender = false;
+    hideTip();  // any re-render drops an open "?" tooltip
     const focusId = active?.id;
     const tunnel = tunnelState();
     const top = el('div', {class: 'top'},
@@ -587,6 +614,7 @@
     const panelScroll = document.querySelector('.panel-body')?.scrollTop || 0;
     const panel = state.caller && state.status?.paired ? renderCallerPanel() : null;
     document.getElementById('app').replaceChildren(...[top, el('main', {}, status, body), panel].filter(Boolean));
+    wireAllHelp();  // attach hover/touch/keyboard behaviour to the freshly built "?" buttons
     document.body.classList.toggle('locked', !!panel);
     if (scroll) window.scrollTo(0, scroll);
     const panelBody = document.querySelector('.panel-body');
@@ -705,7 +733,7 @@
       el('div', {class: 'head'}, el('div', {class: `icon ${tunnel.tone}`}, icon(ICONS.tunnel)),
         el('div', {class: 'grow'}, el('h2', {}, tunnel.title), el('p', {}, tunnel.detail))),
       uptimeStrip(),
-      toggleRow(['Forwarding', helpTip('Lets the relay’s public URL reach Home Assistant. With it off, the relay still answers but nothing reaches Home Assistant.')],
+      toggleRow(helpLabel('Forwarding', 'Lets the relay’s public URL reach Home Assistant. With it off, the relay still answers but nothing reaches Home Assistant.'),
         forwardingSub, !!s.forwarding_enabled, setForwarding,
         state.busy || (!s.connected && !s.forwarding_enabled), self && s.forwarding_enabled ? 'warn' : ''),
       el('div', {class: 'row'},
@@ -1022,13 +1050,13 @@
           el('button', {class: 'btn text', onclick: () => { state.callerShown += 25; render(); }}, 'Show more')) : null,
         el('div', {class: 'foot'}, m.caller_ip_history_ok === false
           ? 'Addresses are kept in memory only — history storage is unavailable.'
-          : ['Tap an address for details.', helpTip(`Caller addresses are kept privately in Home Assistant for ${m.caller_ip_retention_days || 30} days.`)])];
+          : helpLabel('Tap an address for details.', `Caller addresses are kept privately in Home Assistant for ${m.caller_ip_retention_days || 30} days.`))];
     } else if (view === 'requests') {
       body = filteredEvents.length ? filteredEvents.map(eventRow)
         : el('div', {class: 'empty'}, !events.length ? 'No requests yet.' : state.problems ? 'No denied or failed requests among the last 20.' : 'No requests match this filter.');
     } else {
-      body = [refused.map(refusedRow), el('div', {class: 'foot'}, ['WebSockets the relay turned away.',
-        helpTip('If an app’s web UI doesn’t load through the tunnel, its refused socket shows up here.')])];
+      body = [refused.map(refusedRow), el('div', {class: 'foot'}, helpLabel('WebSockets the relay turned away.',
+        'If an app’s web UI doesn’t load through the tunnel, its refused socket shows up here.'))];
     }
 
     return [
@@ -1262,8 +1290,8 @@
             allow ? 'Allow ' : 'Block ', countryTag(g.code), countryName(g.code), el('span', {class: 'count'}, plural(g.callers, 'caller'))))))) : null,
       c.mode !== 'off' ? renderTravel() : null,
       c.mode !== 'off' ? el('div', {class: 'row'},
-        el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Block for', infoTip('country-blockfor',
-          'Applies to every address, signed in or not, about 15 seconds after its first request. Changing the rule lifts blocks it no longer wants at once.')])),
+        el('div', {class: 'grow'}, el('div', {class: 'title'}, helpLabel('Block for',
+          'Applies to every address, signed in or not, about 15 seconds after its first request. Changing the rule lifts blocks it no longer wants at once.'))),
         el('select', {id: 'country-minutes', disabled: state.busy, 'aria-label': 'Block for', onchange: e => saveCountries({...c, minutes: Number(e.target.value) || null}, 'Saved.')},
           BLOCK_DURATIONS.filter(([value]) => value !== '60').map(([value, text]) =>
             el('option', {value, selected: String(c.minutes ?? '') === value}, text)))) : null);
@@ -1315,9 +1343,9 @@
       el('input', {type: 'number', id: `lock-${key}`, min: String(min), max: String(max), step: '1', value: String(draft[key]),
         style: 'width:100%', oninput: e => { draft[key] = e.target.value; }}));
     return el('section', {class: 'card'},
-      toggleRow(['Automatic lockdown', infoTip('lockdown', saved.enabled
+      toggleRow(helpLabel('Automatic lockdown', saved.enabled
           ? 'Signed-in addresses are never blocked automatically. This stands in for Home Assistant’s own IP ban, which can’t see real visitor addresses behind the tunnel.'
-          : 'Home Assistant’s own IP ban can’t see real visitor addresses behind the tunnel, so this stands in for it.')],
+          : 'Home Assistant’s own IP ban can’t see real visitor addresses behind the tunnel, so this stands in for it.'),
         saved.enabled
           ? `Blocks an address for ${duration(num(saved.minutes) * 60)} after ${saved.denied} denied answers or ${saved.logins} logins in 10 minutes.`
           : 'Off: noisy addresses are only reported.', saved.enabled, on => saveLockdown({...saved, enabled: on}), state.busy, '', true),
@@ -1378,13 +1406,13 @@
               (s.rotation_pending ? 'A new key is waiting for the relay to confirm it.' : 'The tunnel reconnects in a few seconds.'))),
           el('button', {class: 'btn', disabled: state.busy || !!needsRelay('rotate'), onclick: rotateKey}, icon(ICONS.key), 'Rotate')) : null,
         el('div', {class: 'row'},
-          el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Clear caller history',
-              infoTip('clear-history', 'Forgets every stored caller address and sign-in marker. Blocks stay.')]),
+          el('div', {class: 'grow'}, el('div', {class: 'title'}, helpLabel('Clear caller history',
+              'Forgets every stored caller address and sign-in marker. Blocks stay.')),
             el('div', {class: 'sub'}, 'Can’t be undone.')),
           el('button', {class: 'btn danger', disabled: state.busy || !callers.length, onclick: clearHistory}, icon(ICONS.delete), 'Clear')),
         s.paired ? el('div', {class: 'row'},
-          el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Unpair',
-              infoTip('unpair', 'This app and the relay forget each other. Pairing again needs a new setup code and web.config hash.')]),
+          el('div', {class: 'grow'}, el('div', {class: 'title'}, helpLabel('Unpair',
+              'This app and the relay forget each other. Pairing again needs a new setup code and web.config hash.')),
             el('div', {class: 'sub'}, 'Stops the tunnel.')),
           el('button', {class: 'btn danger', disabled: state.busy, onclick: unpairRelay}, icon(ICONS.delete), 'Unpair')) : null),
     );
@@ -1412,7 +1440,7 @@
           p.enabled ? `${on} of ${NOTIFY_EVENTS.length} alerts` : 'Paused')];
       return more(`notify:${p.target}`, heading,
         toggleRow('Send alerts here', null, p.enabled, value => saveAt(i, {enabled: value}), state.busy),
-        NOTIFY_EVENTS.map(([key, title, sub]) => toggleRow([title, infoTip(`ev:${p.target}:${key}`, sub)], null, !!p.events[key],
+        NOTIFY_EVENTS.map(([key, title, sub]) => toggleRow(helpLabel(title, sub), null, !!p.events[key],
           value => saveAt(i, {events: {...p.events, [key]: value}}), state.busy || !p.enabled)),
         el('div', {class: 'row'}, el('div', {class: 'grow'}),
           el('button', {class: 'btn', disabled: state.busy || !p.enabled, onclick: () => testNotification(p.target)}, 'Send test'),
@@ -1428,7 +1456,7 @@
             available.map(target => el('option', {value: target}, notifyLabel(target))))
         : el('div', {class: 'sub'}, 'Every place is already added.'));
 
-    return section(['Notifications', infoTip('notif', 'Alerts always appear in the Overview timeline. Here you pick where else they go — and each place chooses its own alerts.')], null, null,
+    return section(helpLabel('Notifications', 'Alerts always appear in the Overview timeline. Here you pick where else they go — and each place chooses its own alerts.'), null, null,
       places.length ? places.map(place) : el('div', {class: 'empty'}, 'No places yet. Alerts stay in the timeline until you add one.'),
       state.targets?.error ? el('div', {class: 'pad sub warn'}, 'Couldn’t list notify services from Home Assistant; only the bell is offered.') : null,
       addRow);
@@ -1497,15 +1525,15 @@
     const edition = db.month ? new Date(`${db.month}-15T00:00:00Z`).toLocaleDateString([], {month: 'long', year: 'numeric'}) : null;
     return section('Locations', null, null,
       el('div', {class: 'row'},
-        el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Country data',
-            infoTip('country-data', 'Looked up inside this app, so no caller address is sent anywhere.')]),
+        el('div', {class: 'grow'}, el('div', {class: 'title'}, helpLabel('Country data',
+            'Looked up inside this app, so no caller address is sent anywhere.')),
           el('div', {class: `sub${db.available ? '' : ' warn'}`}, db.available
             ? `${edition} edition, updated ${ago(new Date(db.downloaded_at * 1000).toISOString())}.`
             : db.error === 'download_failed' ? 'Couldn’t download the country database. Retrying every 15 minutes.'
             : 'Downloading the country database (about 5 MB)…'),
           el('div', {class: 'sub'}, el('a', {href: 'https://db-ip.com', target: '_blank', rel: 'noopener noreferrer'}, 'IP geolocation by DB-IP'), ', CC BY 4.0.')),
         chip(db.available ? 'Ready' : db.error ? 'Unavailable' : 'Downloading', db.available ? 'ok' : 'warn')),
-      toggleRow(['Show city names', infoTip('cities', 'Optional — country rules don’t need this.')],
+      toggleRow(helpLabel('Show city names', 'Optional — country rules don’t need this.'),
         state.geoSaving ? 'Saving…' : 'Sends public caller addresses to ipapi.co for an approximate city.',
         cities, setGeolocation, state.geoSaving),
       cities ? geoProblem(s.geolocation_status) : null);
