@@ -7,23 +7,20 @@
   <meta name="ingress-base" content="__INGRESS_BASE__">
   <title>Home Tunnel</title>
   <style>
-    /* Colours follow the Home Assistant theme: the page copies HA's theme variables from the
-       parent frame (same origin under ingress). These are the fallbacks when it can't. */
+    /* Base Home Assistant look only: colours, sizes and fonts are HA's theme variables, copied
+       live from the parent frame (same origin under ingress) by the bundled ha-panel-kit. These
+       are HA's own defaults, used only when the page can't read the parent's theme. */
     :root{
-      --primary-background-color:#fafafa;--secondary-background-color:#f0f0f0;--card-background-color:#fff;
-      --primary-text-color:#212121;--secondary-text-color:#727272;--divider-color:rgba(0,0,0,.12);
-      --primary-color:#03a9f4;--rgb-primary-color:3,169,244;--text-primary-color:#fff;
-      --app-header-background-color:var(--primary-background-color);--app-header-text-color:var(--primary-text-color);
+      --primary-background-color:light-dark(#fafafa,#111111);--secondary-background-color:light-dark(#e5e5e5,#282828);
+      --card-background-color:light-dark(#ffffff,#1c1c1c);--primary-text-color:light-dark(#141414,#e1e1e1);
+      --secondary-text-color:light-dark(#5e5e5e,#9b9b9b);--divider-color:light-dark(rgba(0,0,0,.12),rgba(225,225,225,.12));
+      --primary-color:#009ac7;--rgb-primary-color:0,154,199;--text-primary-color:#fff;
+      --app-header-background-color:var(--card-background-color);--app-header-text-color:var(--primary-text-color);
       --success-color:#43a047;--rgb-success-color:67,160,71;--warning-color:#ffa600;--rgb-warning-color:255,166,0;
-      --error-color:#db4437;--rgb-error-color:219,68,55;--disabled-color:#bdbdbd;
-      --ha-card-border-radius:12px;--code-font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
-      --ha-font-family-body:Roboto,"Segoe UI",Arial,sans-serif;--wrap:960px;
+      --error-color:#db4437;--rgb-error-color:219,68,55;--disabled-color:light-dark(#bdbdbd,#464646);
+      --ha-card-border-radius:12px;--code-font-family:monospace;
+      --ha-font-family-body:Roboto,Noto,sans-serif;--wrap:960px;
     }
-    @media (prefers-color-scheme:dark){:root:not([data-themed]){
-      --primary-background-color:#111;--secondary-background-color:#202020;--card-background-color:#1c1c1c;
-      --primary-text-color:#e1e1e1;--secondary-text-color:#9b9b9b;--divider-color:rgba(225,225,225,.12);
-      --disabled-color:#6f6f6f;color-scheme:dark;
-    }}
     *{box-sizing:border-box}
     html,body{margin:0;min-height:100%}
     body{background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--ha-font-family-body);font-size:14px;-webkit-font-smoothing:antialiased}
@@ -50,7 +47,7 @@
       .cols2>.card{margin-bottom:0}
     }
     .intro{color:var(--secondary-text-color);margin:4px 4px 16px;line-height:1.45}
-    .card{background:var(--card-background-color);border-radius:var(--ha-card-border-radius);border:1px solid var(--divider-color);margin:0 0 12px;overflow:hidden}
+    .card{background:var(--ha-card-background,var(--card-background-color));border-radius:var(--ha-card-border-radius,12px);border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));box-shadow:var(--ha-card-box-shadow,none);margin:0 0 12px;overflow:hidden}
     .head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px 10px}
     .head h2{font-size:16px;font-weight:500;margin:0}
     .head p{margin:2px 0 0;font-size:13px;line-height:1.4;color:var(--secondary-text-color);overflow-wrap:anywhere}
@@ -82,11 +79,12 @@
     .chip-x{border:0;background:none;color:inherit;font:inherit;font-size:14px;line-height:1;padding:0 0 0 6px;cursor:pointer}
     .chip.info{background:rgba(var(--rgb-primary-color),.15);color:var(--primary-color)}
     .method{font-family:var(--code-font-family);font-size:11px;font-weight:600;min-width:52px;text-align:center}
-    select,input[type=text],input[type=url],input[type=search],input[type=number]{font:inherit;color:inherit;background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px 10px;min-height:44px;max-width:100%;width:100%}
-    select{width:auto}
-    input:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
+    input[type=text],input[type=url],input[type=search]{font:inherit;color:inherit;background:var(--input-fill-color,light-dark(rgb(245,245,245),rgba(255,255,255,.05)));border:1px solid var(--divider-color);border-radius:8px;padding:8px 10px;min-height:44px;max-width:100%;width:100%}
+    input:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
+    /* Kit dropdowns size to their content here, like the selects they replace. */
+    .hpk-dd{width:auto;max-width:100%}
     label.field{display:block;font-size:13px;color:var(--secondary-text-color);margin-bottom:6px}
-    .btn{font:inherit;font-weight:500;border:1px solid var(--divider-color);background:var(--card-background-color);color:inherit;border-radius:8px;padding:8px 16px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap}
+    .btn{font:inherit;font-weight:500;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-color);border-radius:var(--ha-button-border-radius,9999px);padding:8px 16px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap}
     .btn.primary{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color)}
     .btn.danger{color:var(--error-color)}
     .btn.text{border-color:transparent;background:none;color:var(--primary-color);padding:6px 10px;min-height:32px}
@@ -107,12 +105,6 @@
     .clickable{cursor:pointer}
     .clickable:hover{background:var(--secondary-background-color)}
     .chev{color:var(--secondary-text-color);flex:none}
-    .switch{appearance:none;-webkit-appearance:none;width:44px;height:24px;border-radius:12px;background:var(--disabled-color);position:relative;cursor:pointer;margin:0;flex:none;transition:background .15s}
-    .switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
-    .switch:checked{background:var(--primary-color)}
-    .switch:checked::after{left:23px}
-    .switch:disabled{opacity:.4;cursor:default}
-    .switch:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
     label.grow{cursor:pointer}
     .pad{padding:0 16px 16px}
     .fields{display:flex;flex-wrap:wrap;gap:12px 16px;padding:0 16px 16px;align-items:flex-end}
@@ -152,7 +144,7 @@
     .selected{background:rgba(var(--rgb-primary-color),.08)}
     .spinner{width:18px;height:18px;border-radius:50%;border:2px solid rgba(var(--rgb-primary-color),.25);border-top-color:var(--primary-color);animation:spin 1s linear infinite;flex:none}
     @keyframes spin{to{transform:rotate(360deg)}}
-    @media (prefers-reduced-motion:reduce){.spinner{animation:none}.switch,.switch::after{transition:none}}
+    @media (prefers-reduced-motion:reduce){.spinner{animation:none}.hpk-switch::after{transition:none}}
     .hidden{display:none!important}
     .row.heading .title{font-size:16px}
     .row.dense{min-height:44px;padding:8px 16px}
@@ -163,17 +155,7 @@
     .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px 16px;padding:4px 16px 16px}
     .tone-warn{color:var(--warning-color)}
     .tone-bad{color:var(--error-color)}
-    /* Shared "?" help icon (cross-app spec). Label + icon in one inline-flex wrapper; floating
-       tooltip (.tip) is appended to <body> and positioned by JS. Hex values are fallbacks only. */
-    .hl{display:inline-flex;align-items:center;gap:6px;max-width:100%;vertical-align:top}
-    .hl>span{min-width:0}
-    .help{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:50%;background:none;color:var(--secondary-text-color,#727272);cursor:pointer;-webkit-tap-highlight-color:transparent}
-    .help svg{display:block;width:18px;height:18px;fill:currentColor}
-    .help::after{content:'';position:absolute;inset:-11px}
-    .help:hover{color:var(--primary-color,#03a9f4)}
-    .help:focus-visible{color:var(--primary-color,#03a9f4);outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px}
-    .tip{position:fixed;z-index:1000;pointer-events:none;width:min(300px,calc(100vw - 16px));box-sizing:border-box;padding:12px 14px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#212121);border:1px solid var(--divider-color,rgba(0,0,0,.12));border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-size:14px;line-height:1.45}
-    @media (prefers-color-scheme:dark){.help{color:var(--secondary-text-color,#9e9e9e)}.tip{background:var(--card-background-color,#1c1c1c);color:var(--primary-text-color,#e1e1e1);border-color:var(--divider-color,rgba(225,225,225,.12))}}
+    /* The "?" help icon, tooltip, dropdowns, switches and dialogs come from ha-panel-kit's CSS. */
     details.more{border-top:1px solid var(--divider-color)}
     details.more>summary,details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}
     details.more>summary{padding:12px 16px;color:var(--primary-color);font-weight:500}
@@ -185,7 +167,9 @@
     summary:focus-visible{outline:2px solid var(--primary-color);outline-offset:-2px}
     .inline-form{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid var(--divider-color)}
     .inline-form input{flex:1;min-width:200px;width:auto}
-    .chip-select{max-width:160px;min-height:26px;padding:2px 8px;border-radius:999px;font-size:12px;width:auto;background:none;border:1px dashed var(--divider-color);color:var(--primary-color);cursor:pointer}
+    .hpk-dd.chip-select{max-width:200px;min-height:26px;padding:2px 4px 2px 10px;border-radius:999px;font-size:12px;background:none;border:1px dashed var(--divider-color);color:var(--primary-color)}
+    .hpk-dd.chip-select>span.ph{color:var(--primary-color)}
+    .hpk-dd.chip-select svg{width:16px;height:16px;fill:var(--primary-color)}
     .chip-btn{border:1px solid transparent;font:inherit;font-size:12px;cursor:pointer}
     .chip-btn:hover{border-color:var(--divider-color)}
     .chip-btn.danger-chip:hover{border-color:var(--error-color);color:var(--error-color)}
@@ -193,7 +177,7 @@
     .toolbar{flex-direction:column;align-items:stretch;gap:8px}
     .toolbar input{width:100%}
     .toolbar-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-    .toolbar-row select{flex:0 1 auto;min-height:40px}
+    .toolbar-row .hpk-dd{flex:0 1 auto;min-height:40px}
     .toolbar-row.nowrap{flex-wrap:nowrap}
     .toolbar-row input{flex:1;min-width:0}
     .row.nowrap{flex-wrap:nowrap}
@@ -224,7 +208,7 @@
     .panel-head h2 .chip{margin-left:8px;font-family:var(--ha-font-family-body);vertical-align:2px}
     #panel-close{font-size:24px;line-height:1;padding:4px 12px}
     .panel-body{flex:1;overflow-y:auto;padding-bottom:24px}
-    .panel-body .row select{width:auto}
+    .panel-body .row .hpk-dd{width:auto}
     @media (max-width:600px){.overlay{align-items:flex-end}.panel{height:88%;border-left:0;border-radius:16px 16px 0 0}}
     @media (max-width:700px){
       .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -248,6 +232,1207 @@
 <script>
 (() => {
   'use strict';
+  // ha-panel-kit, bundled inline (this page may run inline scripts only). Refresh it with
+  //   node <ha-panel-kit>/scripts/vendor.mjs --inline home-assistant/connector/setup.html
+/* ha-panel-kit:begin */
+/* ha-panel-kit 0.4.1 (MIT License, https://github.com/amartins14/ha-panel-kit). Bundled by
+   scripts/bundle.mjs from src/: do not edit here; update the kit and re-run the vendor script. */
+const hpk = (() => {
+'use strict';
+const M = {};
+// --- core/el.js
+M['core/el.js'] = (() => {
+// el() / svg(): the DOM helpers all four apps already use, unified.
+// el('div', {class: 'card', onclick: fn, style: {gap: '8px'}}, child, 'text', [more])
+// - attrs starting with "on" become listeners; `class` (string or array), `style`
+//   (object or string), `dataset` (object) and `.prop` (sets a property, e.g.
+//   '.hass': hass) are special.
+// - null / false / undefined children are skipped; arrays are flattened.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function apply(node, attrs) {
+  if (!attrs) return node;
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.setAttribute('class', Array.isArray(v) ? v.filter(Boolean).join(' ') : v);
+    else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else if (k.startsWith('.')) node[k.slice(1)] = v;
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  return node;
+}
+
+function append(node, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function el(tag, attrs, ...children) {
+  return append(apply(document.createElement(tag), attrs), children);
+}
+
+function svg(tag, attrs, ...children) {
+  return append(apply(document.createElementNS(SVG_NS, tag), attrs), children);
+}
+
+// Inline an MDI path (HA's icon set) as an <svg>. Use when ha-icon is unavailable
+// (ingress iframe) or when a spec requires a fixed inline icon.
+function mdi(path, attrs = {}) {
+  return svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', ...attrs }, svg('path', { d: path }));
+}
+return { el, svg, mdi };
+})();
+
+// --- core/context.js
+M['core/context.js'] = (() => {
+// Where are we running?
+// - 'panel':      custom panel inside HA's frontend; ha-* elements are registered.
+// - 'ingress':    standalone page in an ingress iframe; ha-* elements
+//                 are NOT available, so components use the kit's own HA-styled controls.
+// - 'standalone': anything else (the demo page, tests).
+function hostContext() {
+  if (customElements.get('home-assistant') || customElements.get('ha-card')) return 'panel';
+  try {
+    if (window.parent !== window && window.parent.document.querySelector('home-assistant')) return 'ingress';
+  } catch {
+    // cross-origin parent: treat as standalone
+  }
+  return 'standalone';
+}
+
+// True when an HA element can be used directly. Some (ha-selector, ha-date-input) are
+// lazy-loaded by HA and only registered after HA itself first needs them.
+const hasHa = (tag) => !!customElements.get(tag);
+return { hostContext, hasHa };
+})();
+
+// --- theme/tokens.js
+M['theme/tokens.js'] = (() => {
+// HA theme variables, and nothing else. The kit has no colours or sizes of its own:
+// every rule reads an HA theme variable, and when a theme doesn't set one it falls back
+// to HA's own current default (HA frontend, 2026.11). Inside HA the variables are always
+// set; the fallbacks only matter on a page opened outside HA.
+//
+// Defaults that differ between HA's light and dark mode use CSS light-dark(), which
+// follows the page's color-scheme. The kit never sets color-scheme itself: HA, the
+// ingress theme sync or a standalone page decides it.
+
+const LD = (light, dark) => `light-dark(${light}, ${dark})`;
+
+const HA_DEFAULTS = {
+  // Colours
+  'primary-color': 'var(--ha-color-primary-40, #009ac7)',
+  'rgb-primary-color': '0, 154, 199',
+  'accent-color': '#ff9800',
+  'text-primary-color': '#ffffff',
+  'primary-text-color': LD('#141414', '#e1e1e1'),
+  'secondary-text-color': LD('#5e5e5e', '#9b9b9b'),
+  'disabled-text-color': LD('#bdbdbd', '#6f6f6f'),
+  'disabled-color': LD('#bdbdbd', '#464646'),
+  'primary-background-color': LD('#fafafa', '#111111'),
+  'secondary-background-color': LD('#e5e5e5', '#282828'),
+  'card-background-color': LD('#ffffff', '#1c1c1c'),
+  'divider-color': LD('rgba(0, 0, 0, 0.12)', 'rgba(225, 225, 225, 0.12)'),
+  'input-fill-color': LD('rgb(245, 245, 245)', 'rgba(255, 255, 255, 0.05)'),
+  'error-color': '#db4437',
+  'rgb-error-color': '219, 68, 55',
+  'warning-color': '#ffa600',
+  'rgb-warning-color': '255, 166, 0',
+  'success-color': '#43a047',
+  'rgb-success-color': '67, 160, 71',
+  'info-color': '#039be5',
+  'state-icon-color': '#44739e',
+  // Header, as HA's app header reads it (the sidebar colours)
+  'app-header-background-color': 'var(--sidebar-background-color, var(--card-background-color, ' + LD('#ffffff', '#1c1c1c') + '))',
+  'app-header-text-color': 'var(--sidebar-text-color, var(--primary-text-color, ' + LD('#141414', '#e1e1e1') + '))',
+  'code-font-family': 'var(--ha-font-family-code, monospace)',
+  // Cards, as ha-card reads them
+  'ha-card-background': 'var(--card-background-color, ' + LD('#ffffff', '#1c1c1c') + ')',
+  'ha-card-border-radius': 'var(--ha-border-radius-lg, 12px)',
+  'ha-card-border-width': '1px',
+  'ha-card-border-color': 'var(--divider-color, ' + LD('rgba(0, 0, 0, 0.12)', 'rgba(225, 225, 225, 0.12)') + ')',
+  'ha-card-box-shadow': 'none',
+  'ha-card-header-color': 'var(--primary-text-color, ' + LD('#141414', '#e1e1e1') + ')',
+  'ha-card-header-font-size': 'var(--ha-font-size-2xl, 24px)',
+  // Buttons and dialogs, as ha-button / ha-dialog read them
+  'ha-button-border-radius': 'var(--ha-border-radius-pill, 9999px)',
+  'ha-dialog-border-radius': 'var(--ha-border-radius-3xl, 24px)',
+  'ha-dialog-surface-background': 'var(--card-background-color, ' + LD('#ffffff', '#1c1c1c') + ')',
+  // Switches, as ha-switch reads them (48x24 track, 18px thumb)
+  'ha-switch-background-color': 'var(--ha-color-fill-disabled-quiet-resting, ' + LD('#f3f3f3', '#202020') + ')',
+  'ha-switch-border-color': 'var(--ha-color-border-neutral-normal, ' + LD('#989898', '#7a7a7a') + ')',
+  'ha-switch-thumb-background-color': 'var(--ha-color-on-neutral-normal, ' + LD('#5e5e5e', '#989898') + ')',
+  'ha-switch-checked-background-color': 'var(--ha-color-fill-primary-normal-resting, ' + LD('#dff3fc', '#002e3e') + ')',
+  'ha-switch-checked-border-color': 'var(--ha-color-border-primary-loud, #009ac7)',
+  'ha-switch-checked-thumb-background-color': 'var(--ha-color-on-primary-normal, ' + LD('#009ac7', '#37c8fd') + ')',
+  // Checkboxes, as ha-checkbox reads them (radios are drawn to match)
+  'ha-checkbox-size': '20px',
+  'ha-checkbox-border-radius': 'var(--ha-border-radius-sm, 4px)',
+  'ha-color-border-neutral-normal': LD('#989898', '#7a7a7a'),
+  'ha-color-fill-primary-loud-resting': 'var(--ha-color-primary-40, #009ac7)',
+  'ha-checkbox-checked-icon-color': '#ffffff',
+  // Sliders, as ha-slider reads them (4px track, 16px thumb)
+  'ha-slider-track-color': 'var(--secondary-background-color, ' + LD('#e5e5e5', '#282828') + ')',
+  'ha-slider-indicator-color': 'var(--primary-color, #009ac7)',
+  'ha-slider-thumb-color': 'var(--primary-color, #009ac7)',
+  // Core size and type tokens
+  'ha-space-1': '4px', 'ha-space-2': '8px', 'ha-space-3': '12px', 'ha-space-4': '16px', 'ha-space-5': '20px', 'ha-space-6': '24px',
+  'ha-border-radius-sm': '4px', 'ha-border-radius-md': '8px', 'ha-border-radius-lg': '12px', 'ha-border-radius-xl': '16px',
+  'ha-border-radius-pill': '9999px',
+  'ha-font-family-body': 'Roboto, Noto, sans-serif',
+  'ha-font-family-code': 'monospace',
+  'ha-font-size-s': '12px', 'ha-font-size-m': '14px', 'ha-font-size-l': '16px', 'ha-font-size-xl': '20px', 'ha-font-size-2xl': '24px',
+  'ha-font-weight-normal': '400', 'ha-font-weight-medium': '500', 'ha-font-weight-bold': '700',
+  'ha-line-height-condensed': '1.2', 'ha-line-height-normal': '1.6',
+};
+
+// v('primary-color') -> 'var(--primary-color, var(--ha-color-primary-40, #009ac7))'
+function v(name) {
+  if (!(name in HA_DEFAULTS)) throw new Error(`ha-panel-kit: unknown HA variable --${name}`);
+  return `var(--${name}, ${HA_DEFAULTS[name]})`;
+}
+
+// rgba() from an HA rgb- triplet variable: rgb('primary', .15)
+const rgb = (name, alpha) => `rgba(${v(`rgb-${name}-color`)}, ${alpha})`;
+
+// Base text style for a kit root, the same as HA's body text.
+const tokens = /* css */ `
+:host{font-family:${v('ha-font-family-body')};font-size:${v('ha-font-size-m')};color:${v('primary-text-color')};-webkit-font-smoothing:antialiased}
+`;
+
+// HA conventions that aren't theme variables.
+const BREAKPOINT = 600; // one column under this container width (px)
+const TOUCH = 44; // minimum touch target (px)
+return { HA_DEFAULTS, v, rgb, tokens, BREAKPOINT, TOUCH };
+})();
+
+// --- theme/style.js
+M['theme/style.js'] = (() => {
+// Attach kit CSS to a shadow root (or document) once, via constructable stylesheets.
+// Sheets are cached per CSS text, so many components share one CSSStyleSheet.
+const cache = new Map();
+
+function adopt(root, ...cssTexts) {
+  const sheets = cssTexts.filter(Boolean).map((css) => {
+    if (!cache.has(css)) {
+      const s = new CSSStyleSheet();
+      s.replaceSync(css);
+      cache.set(css, s);
+    }
+    return cache.get(css);
+  });
+  const target = root instanceof ShadowRoot || root instanceof Document ? root : root.shadowRoot;
+  target.adoptedStyleSheets = [...new Set([...target.adoptedStyleSheets, ...sheets])];
+}
+return { adopt };
+})();
+
+// --- theme/sync.js
+M['theme/sync.js'] = (() => {
+// Ingress iframe theme sync: copy HA's computed theme variables from
+// the parent frame (same origin under ingress) onto this document, so an ingress page
+// follows the active HA theme, including custom themes and dark mode. Re-checks every
+// 2s so theme switches apply live. No-op when not embedded or cross-origin.
+// Returns a stop() function.
+const { HA_DEFAULTS } = M['theme/tokens.js'];
+
+// Exactly the variables the kit reads, plus the HA core tokens their defaults refer to
+// (so a theme that only overrides, say, --ha-color-primary-40 still comes through).
+const THEME_VARS = [...new Set([
+  ...Object.keys(HA_DEFAULTS),
+  ...Object.values(HA_DEFAULTS).flatMap((d) => [...d.matchAll(/var\(--([\w-]+)/g)].map((m) => m[1])),
+  'ha-dialog-scrim-backdrop-filter',
+])];
+
+function syncThemeFromParent(target = document.documentElement, { interval = 2000 } = {}) {
+  let key = '';
+  const sync = () => {
+    let parentDoc;
+    try { parentDoc = window.parent !== window && window.parent.document; } catch { return false; }
+    if (!parentDoc) return false;
+    const computed = getComputedStyle(parentDoc.documentElement);
+    const values = THEME_VARS.map((n) => [n, computed.getPropertyValue(`--${n}`).trim()]).filter(([, v]) => v);
+    const next = JSON.stringify(values);
+    if (next === key || !values.length) return true;
+    key = next;
+    for (const [n, v] of values) target.style.setProperty(`--${n}`, v);
+    target.setAttribute('data-themed', '');
+    target.style.colorScheme = isDark(target) ? 'dark' : 'light';
+    target.dispatchEvent(new CustomEvent('hpk-theme-changed', { bubbles: true }));
+    return true;
+  };
+  if (!sync()) return () => {};
+  const timer = setInterval(sync, interval);
+  return () => clearInterval(timer);
+}
+
+// Pick the form-control colour scheme from the theme's background brightness.
+function isDark(root) {
+  const bg = getComputedStyle(root).getPropertyValue('--primary-background-color').trim();
+  const probe = document.createElement('span');
+  probe.style.color = bg;
+  document.body.append(probe);
+  const rgb = (getComputedStyle(probe).color.match(/\d+(\.\d+)?/g) || [255, 255, 255]).map(Number);
+  probe.remove();
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 128;
+}
+return { THEME_VARS, syncThemeFromParent };
+})();
+
+// --- components/help.js
+M['components/help.js'] = (() => {
+// "?" help icon + tooltip, exactly per the shared help-icon spec:
+// 18px mdi:help-circle-outline, 40px tap area, label+icon inline-flex wrapper,
+// one tooltip at a time, mouse/keyboard/touch behaviour, no title attributes.
+// Only explanations go behind "?"; state (errors, counts, dates) stays visible as text.
+const { el, mdi } = M['core/el.js'];
+const { v } = M['theme/tokens.js'];
+
+const HELP_PATH = 'M11,18H13V16H11V18M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,6A4,4 0 0,0 8,10H10A2,2 0 0,1 12,8A2,2 0 0,1 14,10C14,12 11,11.75 11,15H13C13,12.75 16,12.5 16,10A4,4 0 0,0 12,6Z';
+
+const helpCss = /* css */ `
+.hl{display:inline-flex;align-items:center;gap:6px;max-width:100%;vertical-align:top}
+.hl>span{min-width:0}
+.help{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:50%;background:none;color:${v('secondary-text-color')};cursor:pointer;-webkit-tap-highlight-color:transparent}
+.help svg{display:block;width:18px;height:18px;fill:currentColor}
+.help::after{content:'';position:absolute;inset:-11px}
+.help:hover{color:${v('primary-color')}}
+.help:focus-visible{color:${v('primary-color')};outline:2px solid ${v('primary-color')};outline-offset:2px}
+.tip{position:fixed;z-index:1000;pointer-events:none;width:min(300px,calc(100vw - 16px));box-sizing:border-box;padding:12px 14px;background:${v('card-background-color')};color:${v('primary-text-color')};border:1px solid ${v('divider-color')};border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-size:14px;line-height:1.45}
+`;
+
+let tip = null;
+let touch = false;
+let onHide = null;
+
+// Whether a tooltip is showing (apps defer live re-renders while one is open).
+const tipShown = () => !!tip;
+// Run fn after a tooltip closes (e.g. to do a deferred re-render). One handler per page.
+function onTipHide(fn) { onHide = fn; }
+
+// Hide the open tooltip. Call at the start of every render.
+function hideTip() {
+  if (!tip) return;
+  tip.off?.();
+  tip.node.remove();
+  tip = null;
+  onHide?.();
+}
+
+function showTip(btn, text, root) {
+  hideTip();
+  const r = btn.getBoundingClientRect();
+  const w = Math.min(300, innerWidth - 16);
+  const n = el('div', { class: 'tip', role: 'tooltip' }, text);
+  n.style.left = Math.max(8, Math.min(r.left - 12, innerWidth - w - 8)) + 'px';
+  if (r.bottom < innerHeight * 0.6) n.style.top = (r.bottom + 8) + 'px';
+  else n.style.bottom = (innerHeight - r.top + 8) + 'px';
+  // Into the app's shadow root; on a plain page (no shadow DOM), into <body>.
+  const target = root || btn.getRootNode();
+  (target instanceof ShadowRoot ? target : document.body).append(n);
+  tip = { btn, node: n };
+}
+
+function wireHelp(btn, text, root) {
+  btn.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') showTip(btn, text, root); });
+  btn.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideTip(); });
+  btn.addEventListener('focus', () => { if (!touch) showTip(btn, text, root); });
+  btn.addEventListener('blur', () => { if (!touch) hideTip(); });
+  btn.addEventListener('pointerdown', (e) => { touch = e.pointerType !== 'mouse'; });
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!touch) return;
+    if (tip?.btn === btn) { hideTip(); return; }
+    showTip(btn, text, root);
+    const close = (ev) => { if (!ev.composedPath().includes(btn)) hideTip(); };
+    tip.off = () => { removeEventListener('pointerdown', close, true); removeEventListener('scroll', close, true); };
+    setTimeout(() => {
+      if (tip?.btn === btn) { addEventListener('pointerdown', close, true); addEventListener('scroll', close, true); }
+    }, 0);
+  });
+}
+
+// Just the "?" button, for places without a visible label (about: what it explains).
+function helpIcon(text, about = 'this', root) {
+  const btn = el('button', { type: 'button', class: 'help', 'aria-label': `About ${about}`, 'aria-description': text }, mdi(HELP_PATH));
+  wireHelp(btn, text, root);
+  return btn;
+}
+
+// Label followed by a "?" button. `label` may be a string or a node.
+// `root`: where the tooltip is appended; defaults to the button's shadow root.
+function helpLabel(label, text, root) {
+  const name = typeof label === 'string' ? label : label.textContent;
+  const btn = el('button', { type: 'button', class: 'help', 'aria-label': `About ${name}`, 'aria-description': text },
+    mdi(HELP_PATH));
+  wireHelp(btn, text, root);
+  return el('span', { class: 'hl' }, el('span', null, label), btn);
+}
+return { helpCss, tipShown, onTipHide, hideTip, helpIcon, helpLabel };
+})();
+
+// --- layout/cols.js
+M['layout/cols.js'] = (() => {
+// Responsive two-column layout. A container query (not a media query) decides, so it
+// works the same in a full-width panel, beside HA's sidebar, and in an ingress iframe.
+// Under 600px of available width it becomes one column.
+// cols({side: 'sticky'|'plain'|false, ratio: '2fr 1fr'}, main, aside)
+//   side 'sticky': the second column sticks to the top while the first scrolls
+//   (an editor with a side summary). Without `side`, both columns are equal.
+const { el } = M['core/el.js'];
+const { v, BREAKPOINT } = M['theme/tokens.js'];
+
+const layoutCss = /* css */ `
+.hpk-cols-wrap{container-type:inline-size;min-width:0}
+.hpk-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:${v('ha-space-4')};align-items:start}
+.hpk-col{display:flex;flex-direction:column;gap:${v('ha-space-4')};min-width:0}
+@container (min-width: ${BREAKPOINT}px){
+  .hpk-cols{grid-template-columns:var(--cols-template)}
+  .hpk-cols[data-side=sticky]>.hpk-col:last-child{position:sticky;top:${v('ha-space-4')}}
+}
+`;
+
+function cols(opts, ...columns) {
+  if (opts instanceof Node || Array.isArray(opts)) { columns.unshift(opts); opts = {}; }
+  const { side = false, ratio } = opts || {};
+  const grid = el('div', { class: 'hpk-cols', dataset: side ? { side } : undefined },
+    columns.map((c) => el('div', { class: 'hpk-col' }, c)));
+  grid.style.setProperty('--cols-template', ratio || (side ? 'minmax(0,3fr) minmax(0,2fr)' : 'minmax(0,1fr) minmax(0,1fr)'));
+  return el('div', { class: 'hpk-cols-wrap' }, grid);
+}
+return { layoutCss, cols };
+})();
+
+// --- components/card.js
+M['components/card.js'] = (() => {
+// Cards and buttons. Inside HA's frontend they are HA's own <ha-card> and <ha-button>,
+// so the user's theme (including --ha-card-* variables) applies. Where those aren't
+// registered (ingress iframe, demo page) they fall back to plain elements styled with
+// the same HA variables, so both look alike under any theme.
+const { el, mdi } = M['core/el.js'];
+const { hasHa } = M['core/context.js'];
+const { helpLabel } = M['components/help.js'];
+const { v, rgb } = M['theme/tokens.js'];
+
+const cardCss = /* css */ `
+.hpk-card{display:block;background:${v('ha-card-background')};color:${v('primary-text-color')};
+  border:${v('ha-card-border-width')} solid ${v('ha-card-border-color')};
+  border-radius:${v('ha-card-border-radius')};box-shadow:${v('ha-card-box-shadow')};box-sizing:border-box}
+ha-card.hpk-card{border:revert-layer}
+.hpk-card-head{display:flex;align-items:center;gap:${v('ha-space-3')};padding:${v('ha-space-5')} ${v('ha-space-4')} 0;min-height:24px}
+.hpk-card-title{margin:0;flex:1;min-width:0;font-size:${v('ha-card-header-font-size')};font-weight:${v('ha-font-weight-normal')};line-height:${v('ha-line-height-condensed')};color:${v('ha-card-header-color')}}
+.hpk-card-body{padding:${v('ha-space-4')}}
+.hpk-card-body>:first-child{margin-top:0}
+.hpk-card-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:${v('ha-space-2')};padding:${v('ha-space-2')};border-top:1px solid ${v('divider-color')}}
+.hpk-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;min-width:64px;padding:0 ${v('ha-space-4')};box-sizing:border-box;
+  border-radius:${v('ha-button-border-radius')};border:1px solid transparent;font:inherit;font-size:${v('ha-font-size-m')};font-weight:${v('ha-font-weight-medium')};cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hpk-btn[data-appearance=accent]{background:${v('primary-color')};color:${v('text-primary-color')}}
+.hpk-btn[data-appearance=filled]{background:${rgb('primary', .15)};color:${v('primary-color')}}
+.hpk-btn[data-appearance=outlined]{background:none;border-color:${v('divider-color')};color:${v('primary-color')}}
+.hpk-btn[data-appearance=plain]{background:none;color:${v('primary-color')}}
+.hpk-btn[data-variant=danger][data-appearance=accent]{background:${v('error-color')};color:${v('text-primary-color')}}
+.hpk-btn[data-variant=danger]:not([data-appearance=accent]){color:${v('error-color')}}
+.hpk-btn[data-variant=danger][data-appearance=filled]{background:${rgb('error', .15)}}
+.hpk-btn:hover{filter:brightness(1.08)}
+.hpk-btn:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:2px}
+.hpk-btn[data-size=small]{min-height:32px;padding:0 ${v('ha-space-3')};font-size:${v('ha-font-size-s')}}
+.hpk-btn svg{width:18px;height:18px;fill:currentColor;flex:none}
+.hpk-btn:disabled{opacity:.45;cursor:default;filter:none}
+`;
+
+// card({title, help, header, actions, class}, ...children)
+// title: string; help: "?" text shown after the title; header: extra node(s) for the
+// title row (e.g. a chip); actions: button nodes shown bottom-right.
+function card(opts = {}, ...children) {
+  const { title, help, header, actions, class: cls } = opts;
+  const tag = hasHa('ha-card') ? 'ha-card' : 'div';
+  return el(tag, { class: ['hpk-card', cls] },
+    title || header ? el('div', { class: 'hpk-card-head' },
+      title ? el('h2', { class: 'hpk-card-title' }, help ? helpLabel(title, help) : title) : null, header) : null,
+    el('div', { class: 'hpk-card-body' }, children),
+    actions?.length ? el('div', { class: 'hpk-card-actions' }, actions) : null);
+}
+
+// button(label, {onClick, appearance, variant, size, icon, disabled, type})
+// size: 'small' | 'medium' (default); icon: an MDI path shown before the label.
+// appearance: 'accent' (main action) | 'filled' | 'outlined' | 'plain'
+// variant: 'brand' (default) | 'danger'
+// Uses HA's <ha-button> when registered (HA 2025.8+ API: appearance/variant).
+function button(label, opts = {}) {
+  const { onClick, appearance = 'accent', variant = 'brand', size, icon, disabled = false, type = 'button' } = opts;
+  if (hasHa('ha-button')) {
+    const b = el('ha-button', { appearance, variant, size, onclick: onClick, type },
+      icon ? mdi(icon, { slot: 'start', style: 'width:18px;height:18px;fill:currentColor' }) : null, label);
+    b.disabled = disabled;
+    return b;
+  }
+  return el('button', { class: 'hpk-btn', type, disabled, onclick: onClick,
+    dataset: size ? { appearance, variant, size } : { appearance, variant } }, icon ? mdi(icon) : null, label);
+}
+return { cardCss, card, button };
+})();
+
+// --- components/overlay.js
+M['components/overlay.js'] = (() => {
+// Shared overlay plumbing for the kit's own pop-ups (menus, pickers, dialogs).
+// Rule: never use browser/OS pop-ups. Everything here is drawn by the kit inside the
+// app's shadow root and styled with HA theme variables.
+const { el } = M['core/el.js'];
+const { v, rgb } = M['theme/tokens.js'];
+
+const overlayCss = /* css */ `
+.hpk-scrim{position:fixed;inset:0;z-index:999;background:transparent}
+.hpk-scrim.dim{background:rgba(0,0,0,.32);backdrop-filter:var(--ha-dialog-scrim-backdrop-filter, brightness(68%))}
+.hpk-menu{position:fixed;z-index:1000;background:${v('card-background-color')};color:${v('primary-text-color')};border:1px solid ${v('divider-color')};border-radius:${v('ha-border-radius-md')};box-shadow:0 8px 24px rgba(0,0,0,.3);padding:${v('ha-space-1')} 0;max-height:min(360px,60vh);overflow:auto;min-width:180px;box-sizing:border-box}
+.hpk-menu button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:${v('ha-space-2')} ${v('ha-space-4')};cursor:pointer;min-height:44px}
+.hpk-menu button:hover,.hpk-menu button:focus{background:${v('secondary-background-color')};outline:none}
+.hpk-menu button[aria-selected=true]{color:${v('primary-color')};font-weight:${v('ha-font-weight-medium')}}
+.hpk-menu button small{color:${v('secondary-text-color')};font-size:${v('ha-font-size-s')};font-weight:${v('ha-font-weight-normal')}}
+@media (max-width:600px){.hpk-menu.sheet{left:0!important;right:0!important;bottom:0!important;top:auto!important;width:100%!important;max-width:none!important;border-radius:${v('ha-dialog-border-radius')} ${v('ha-dialog-border-radius')} 0 0;max-height:70vh;padding-bottom:${v('ha-space-4')}}}
+.hpk-dialog{position:fixed;z-index:1000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;background:${v('ha-dialog-surface-background')};color:${v('primary-text-color')};border-radius:${v('ha-dialog-border-radius')};box-shadow:0 12px 40px rgba(0,0,0,.4);padding:${v('ha-space-5')} ${v('ha-space-6')}}
+.hpk-dialog h2{margin:0 0 ${v('ha-space-3')};font-size:${v('ha-font-size-xl')};font-weight:${v('ha-font-weight-normal')}}
+.hpk-dialog .hpk-actions{display:flex;justify-content:flex-end;gap:${v('ha-space-2')};margin-top:${v('ha-space-4')};flex-wrap:wrap}
+.hpk-dd{font:inherit;color:${v('primary-text-color')};background:${v('input-fill-color')};border:1px solid ${v('divider-color')};border-radius:${v('ha-border-radius-md')};min-height:44px;box-sizing:border-box;width:100%}
+.hpk-dd{padding:${v('ha-space-2')} ${v('ha-space-2')} ${v('ha-space-2')} ${v('ha-space-3')};display:inline-flex;align-items:center;gap:${v('ha-space-2')};cursor:pointer;max-width:100%;text-align:left}
+.hpk-dd>span:not(.hpk-swatch){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hpk-dd>span.ph{color:${v('secondary-text-color')}}
+.hpk-dd svg{width:20px;height:20px;fill:${v('secondary-text-color')};flex:none}
+.hpk-dd:disabled{opacity:.5;cursor:default}
+.hpk-dd:focus-visible,.hpk-menu button:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-ibtn{display:inline-grid;place-items:center;width:40px;height:40px;border:0;border-radius:50%;background:none;color:inherit;cursor:pointer;padding:0}
+.hpk-ibtn:hover{background:${v('secondary-background-color')}}
+.hpk-ibtn:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-ibtn svg{width:22px;height:22px;fill:currentColor}
+.hpk-ibtn:disabled{opacity:.4;cursor:default;background:none}
+`;
+
+let open = null;
+
+// Close whatever kit overlay is open.
+function closeOverlay() {
+  if (!open) return;
+  const { nodes, back, onClose, keydown } = open;
+  open = null;
+  removeEventListener('keydown', keydown, true);
+  nodes.forEach((n) => n.remove());
+  onClose?.();
+  back?.focus?.({ preventScroll: true });
+}
+
+// Show `panel` above a scrim. `anchor` is an element in the app's shadow root (or the
+// shadow root itself, or the document); the overlay is appended there so the app's kit
+// CSS applies. Escape or a scrim tap closes it; focus returns to the anchor or to what
+// had focus before. `modal` keeps Tab inside the panel.
+function openOverlay(anchor, panel, { dim = false, onClose, modal = false } = {}) {
+  closeOverlay();
+  const root = anchor instanceof ShadowRoot || anchor instanceof Document ? anchor : anchor.getRootNode();
+  const back = anchor.focus ? anchor : (root.activeElement || document.activeElement);
+  const scrim = el('div', { class: ['hpk-scrim', dim && 'dim'], onclick: closeOverlay });
+  const keydown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeOverlay(); return; }
+    if (modal && e.key === 'Tab') {
+      const items = [...panel.querySelectorAll('button:not([disabled]),[tabindex="0"],input,textarea,ha-button')];
+      if (!items.length) return;
+      const at = items.indexOf(root.activeElement);
+      const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1);
+      e.preventDefault();
+      items[next].focus();
+    }
+  };
+  addEventListener('keydown', keydown, true);
+  (root instanceof ShadowRoot ? root : document.body).append(scrim, panel);
+  open = { nodes: [scrim, panel], back, onClose, keydown };
+  return closeOverlay;
+}
+
+// Position a floating panel under (or above) its anchor, kept on screen.
+function placeNear(panel, anchor, minWidth = 180) {
+  const r = anchor.getBoundingClientRect();
+  const width = Math.max(minWidth, r.width);
+  const left = r.left + width > innerWidth - 8 ? Math.max(8, r.left + r.width - width) : Math.max(8, r.left);
+  Object.assign(panel.style, { left: `${left}px`, minWidth: `${width}px`, maxWidth: 'calc(100vw - 16px)' });
+  if (r.bottom < innerHeight * 0.6) panel.style.top = `${r.bottom + 4}px`;
+  else panel.style.bottom = `${innerHeight - r.top + 4}px`;
+}
+return { overlayCss, closeOverlay, openOverlay, placeNear };
+})();
+
+// --- components/menu.js
+M['components/menu.js'] = (() => {
+// Themed dropdown: a button that opens the kit's own menu, which becomes a
+// bottom sheet on phones. Replaces native <select> everywhere (rule: no browser pop-ups).
+//   dropdown({options: [{value, label, sub?}], value, onChange, label, placeholder, disabled, class})
+// A value that isn't among the options shows the placeholder (e.g. '+ Add a country').
+const { el, mdi } = M['core/el.js'];
+const { openOverlay, closeOverlay, placeNear } = M['components/overlay.js'];
+
+const DOWN = 'M7,10L12,15L17,10H7Z';
+
+// Open a menu of options at `anchor`. onPick(value) runs when one is chosen.
+function openMenu(anchor, options, value, onPick, label = '') {
+  const move = (e, step) => {
+    const items = [...menu.querySelectorAll('button')];
+    const at = items.indexOf(anchor.getRootNode().activeElement);
+    items[(at + step + items.length) % items.length]?.focus();
+    e.preventDefault();
+  };
+  const menu = el('div', { class: 'hpk-menu sheet', role: 'listbox', 'aria-label': label,
+    onkeydown: (e) => (e.key === 'ArrowDown' ? move(e, 1) : e.key === 'ArrowUp' ? move(e, -1) : null) },
+  options.map((o) => el('button', { type: 'button', role: 'option', 'aria-selected': String(o.value === value),
+    onclick: () => { closeOverlay(); onPick(o.value); } }, o.label, o.sub ? el('small', null, o.sub) : null)));
+  placeNear(menu, anchor);
+  openOverlay(anchor, menu);
+  (menu.querySelector('[aria-selected=true]') || menu.querySelector('button'))?.focus({ preventScroll: true });
+}
+
+function dropdown({ options = [], value, onChange, label = '', placeholder = 'Choose…', disabled = false, class: cls } = {}) {
+  const norm = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+  let current = value;
+  const text = el('span');
+  const show = () => {
+    const o = norm.find((x) => x.value === current);
+    text.textContent = o ? o.label : placeholder;
+    text.className = o ? '' : 'ph';
+  };
+  show();
+  const btn = el('button', { type: 'button', class: ['hpk-dd', cls], 'aria-haspopup': 'listbox', 'aria-label': label || null, disabled,
+    onclick: () => openMenu(btn, norm, current, (v) => { current = v; show(); onChange?.(v); }, label) },
+  text, mdi(DOWN));
+  return btn;
+}
+return { openMenu, dropdown };
+})();
+
+// --- components/datetime.js
+M['components/datetime.js'] = (() => {
+// Themed date / time / date-and-time picker. Replaces native
+// input type=date/time/datetime-local (rule: no browser or OS pop-ups).
+//   dateTimeField({mode: 'datetime'|'date'|'time', value, onChange, label, placeholder, disabled})
+// Values use HA's selector formats: date 'YYYY-MM-DD', time 'HH:MM:SS',
+// datetime 'YYYY-MM-DD HH:MM:SS'. '' means empty.
+const { el, mdi } = M['core/el.js'];
+const { openOverlay, closeOverlay } = M['components/overlay.js'];
+const { button } = M['components/card.js'];
+const { v, rgb } = M['theme/tokens.js'];
+
+const ICON = {
+  calendar: 'M19,19H5V8H19M16,1V3H8V1H6V3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H18V1M17,12H12V17H17V12Z',
+  clock: 'M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z',
+  left: 'M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z',
+  right: 'M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z',
+  up: 'M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z',
+  down: 'M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z',
+};
+
+const dateTimeCss = /* css */ `
+.hpk-month{display:flex;align-items:center;justify-content:space-between;gap:${v('ha-space-2')}}
+.hpk-month strong{font-weight:${v('ha-font-weight-medium')}}
+.hpk-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin:${v('ha-space-2')} 0}
+.hpk-cal span{font-size:${v('ha-font-size-s')};text-align:center;color:${v('secondary-text-color')};padding:${v('ha-space-1')} 0}
+.hpk-cal button{font:inherit;border:0;background:none;color:inherit;border-radius:50%;aspect-ratio:1;cursor:pointer;min-height:36px;padding:0}
+.hpk-cal button:hover{background:${v('secondary-background-color')}}
+.hpk-cal button.today{box-shadow:inset 0 0 0 1px ${v('primary-color')}}
+.hpk-cal button.picked{background:${v('primary-color')};color:${v('text-primary-color')}}
+.hpk-cal button:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-time{display:flex;align-items:center;justify-content:center;gap:${v('ha-space-2')};margin-top:${v('ha-space-2')}}
+.hpk-spin{display:flex;flex-direction:column;align-items:center}
+.hpk-spin input{width:56px;text-align:center;font:inherit;font-size:${v('ha-font-size-2xl')};color:${v('primary-text-color')};background:${v('input-fill-color')};border:1px solid ${v('divider-color')};border-radius:${v('ha-border-radius-md')};padding:6px 0;box-sizing:border-box}
+.hpk-spin input:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-time>strong{font-size:${v('ha-font-size-2xl')}}
+`;
+
+const pad = (n) => String(n).padStart(2, '0');
+
+function parse(mode, value) {
+  if (!value) return null;
+  if (mode === 'time') {
+    const [h = 0, m = 0] = value.split(':').map(Number);
+    const d = new Date(); d.setHours(h, m, 0, 0); return d;
+  }
+  const [date, time = '00:00'] = value.replace('T', ' ').split(' ');
+  const [y, mo, da] = date.split('-').map(Number);
+  const [h, mi] = time.split(':').map(Number);
+  return new Date(y, mo - 1, da, h || 0, mi || 0);
+}
+
+function format(mode, d) {
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  return mode === 'date' ? date : mode === 'time' ? time : `${date} ${time}`;
+}
+
+function display(mode, d) {
+  if (!d) return '';
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const day = d.toLocaleDateString([], { dateStyle: 'medium' });
+  return mode === 'date' ? day : mode === 'time' ? t : `${day}, ${t}`;
+}
+
+// Monday-first weekday initials in the user's locale.
+const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));
+
+function spinner(label, get, set, max) {
+  const input = el('input', { type: 'text', inputmode: 'numeric', maxlength: '2', 'aria-label': label, '.value': pad(get()),
+    onchange: (e) => { set(Math.min(max, Math.max(0, parseInt(e.target.value, 10) || 0))); e.target.value = pad(get()); },
+    onkeydown: (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1 : -1); } } });
+  const step = (s) => { set((get() + s + max + 1) % (max + 1)); input.value = pad(get()); };
+  return el('div', { class: 'hpk-spin' },
+    el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': `${label} up`, onclick: () => step(1) }, mdi(ICON.up)),
+    input,
+    el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': `${label} down`, onclick: () => step(-1) }, mdi(ICON.down)));
+}
+
+function openPicker(anchor, mode, value, label, onPick) {
+  const base = parse(mode, value) || (() => { const d = new Date(); d.setMinutes(0, 0, 0); return d; })();
+  const o = { picked: value ? new Date(base) : null, view: new Date(base.getFullYear(), base.getMonth(), 1),
+    hour: base.getHours(), minute: base.getMinutes() };
+  const body = el('div');
+  const drawCalendar = () => {
+    const v = o.view;
+    const first = (new Date(v.getFullYear(), v.getMonth(), 1).getDay() + 6) % 7;
+    const days = new Date(v.getFullYear(), v.getMonth() + 1, 0).getDate();
+    const same = (a, b) => a && b && a.toDateString() === b.toDateString();
+    const shift = (n) => { o.view = new Date(v.getFullYear(), v.getMonth() + n, 1); drawCalendar(); };
+    body.replaceChildren(
+      el('div', { class: 'hpk-month' },
+        el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': 'Previous month', onclick: () => shift(-1) }, mdi(ICON.left)),
+        el('strong', null, v.toLocaleDateString([], { month: 'long', year: 'numeric' })),
+        el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': 'Next month', onclick: () => shift(1) }, mdi(ICON.right))),
+      el('div', { class: 'hpk-cal' },
+        WEEKDAYS.map((d) => el('span', null, d)),
+        Array.from({ length: first }, () => el('span')),
+        Array.from({ length: days }, (_, i) => {
+          const date = new Date(v.getFullYear(), v.getMonth(), i + 1);
+          return el('button', { type: 'button', class: [same(date, new Date()) && 'today', same(date, o.picked) && 'picked'],
+            'aria-pressed': String(!!same(date, o.picked)), 'aria-label': date.toLocaleDateString([], { dateStyle: 'full' }),
+            onclick: () => { o.picked = date; drawCalendar(); } }, String(i + 1));
+        })));
+  };
+  if (mode !== 'time') drawCalendar();
+  const time = mode === 'date' ? null : el('div', { class: 'hpk-time' },
+    spinner('Hour', () => o.hour, (n) => { o.hour = n; }, 23), el('strong', null, ':'),
+    spinner('Minute', () => o.minute, (n) => { o.minute = n; }, 59));
+  const finish = () => {
+    const d = o.picked || base;
+    closeOverlay();
+    onPick(format(mode, new Date(d.getFullYear(), d.getMonth(), d.getDate(), o.hour, o.minute)));
+  };
+  const dialog = el('div', { class: 'hpk-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+    el('h2', null, label), body, time,
+    el('div', { class: 'hpk-actions' },
+      button('Clear', { appearance: 'plain', onClick: () => { closeOverlay(); onPick(''); } }),
+      button('Cancel', { appearance: 'plain', onClick: closeOverlay }),
+      button('Done', { onClick: finish })));
+  openOverlay(anchor, dialog, { dim: true });
+  dialog.querySelector('.picked, input, button')?.focus({ preventScroll: true });
+}
+
+function dateTimeField({ mode = 'datetime', value = '', onChange, label = 'Date', placeholder, disabled = false } = {}) {
+  let current = value;
+  const text = el('span');
+  const show = () => {
+    const d = parse(mode, current);
+    text.textContent = d ? display(mode, d) : (placeholder || (mode === 'time' ? 'Pick a time' : 'Pick a date'));
+    text.className = d ? '' : 'ph';
+  };
+  show();
+  const btn = el('button', { type: 'button', class: 'hpk-dd', 'aria-haspopup': 'dialog', 'aria-label': label, disabled,
+    onclick: () => openPicker(btn, mode, current, label, (v) => { current = v; show(); onChange?.(v); }) },
+  text, mdi(mode === 'time' ? ICON.clock : ICON.calendar));
+  return btn;
+}
+return { dateTimeCss, dateTimeField };
+})();
+
+// --- components/color.js
+M['components/color.js'] = (() => {
+// Themed colour picker. Replaces native input type=color (rule: no browser/OS pop-ups).
+// Inside HA prefer sel(hass, {color_rgb: {}}) (HA's own picker); this is the fallback.
+//   colorField({value: [r, g, b], onChange, label, disabled})
+// The dialog has preset swatches, a saturation/brightness square and a hue strip,
+// all drawn by the kit and usable by mouse, touch and keyboard.
+const { el } = M['core/el.js'];
+const { openOverlay, closeOverlay } = M['components/overlay.js'];
+const { button } = M['components/card.js'];
+const { v, rgb } = M['theme/tokens.js'];
+
+const colorCss = /* css */ `
+.hpk-swatch{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid ${v('divider-color')}}
+.hpk-presets{display:grid;grid-template-columns:repeat(8,1fr);gap:${v('ha-space-2')};margin-bottom:${v('ha-space-4')}}
+.hpk-presets button{aspect-ratio:1;border-radius:50%;border:1px solid ${v('divider-color')};cursor:pointer;padding:0;min-width:0}
+.hpk-presets button[aria-pressed=true]{box-shadow:0 0 0 2px ${v('card-background-color')},0 0 0 4px ${v('primary-color')}}
+.hpk-sv{position:relative;height:160px;border-radius:${v('ha-border-radius-lg')};touch-action:none;cursor:crosshair;background:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,transparent)}
+.hpk-hue{position:relative;height:24px;margin-top:${v('ha-space-3')};border-radius:${v('ha-border-radius-pill')};touch-action:none;cursor:pointer;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.hpk-knob{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4),0 1px 4px rgba(0,0,0,.4);pointer-events:none}
+.hpk-hue .hpk-knob{top:50%}
+.hpk-sv:focus-visible,.hpk-hue:focus-visible,.hpk-presets button:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:2px}
+.hpk-colorrow{display:flex;align-items:center;gap:${v('ha-space-3')};margin-top:${v('ha-space-3')};color:${v('secondary-text-color')};font-size:${v('ha-font-size-s')}}
+.hpk-colorrow .hpk-swatch{width:32px;height:32px}
+`;
+
+const PRESETS = [[255, 255, 255], [255, 214, 170], [255, 160, 60], [255, 87, 34], [244, 67, 54], [233, 30, 99], [156, 39, 176], [103, 58, 183],
+  [63, 81, 181], [33, 150, 243], [3, 169, 244], [0, 188, 212], [0, 150, 136], [76, 175, 80], [139, 195, 74], [255, 235, 59]];
+
+function rgbToHsv([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b); const d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, max ? d / max : 0, max];
+}
+function hsvToRgb([h, s, v]) {
+  const f = (n) => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); };
+  return [f(5), f(3), f(1)];
+}
+const css = (rgb) => `rgb(${rgb.join(',')})`;
+
+function drag(area, onMove) {
+  const at = (e) => { const r = area.getBoundingClientRect();
+    onMove(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+  area.addEventListener('pointerdown', (e) => { area.setPointerCapture(e.pointerId); at(e); });
+  area.addEventListener('pointermove', (e) => { if (area.hasPointerCapture(e.pointerId)) at(e); });
+}
+
+function openPicker(anchor, value, label, onPick) {
+  let hsv = rgbToHsv(value || [255, 255, 255]);
+  const svKnob = el('div', { class: 'hpk-knob' });
+  const hueKnob = el('div', { class: 'hpk-knob' });
+  const sv = el('div', { class: 'hpk-sv', tabindex: '0', role: 'slider', 'aria-label': 'Saturation and brightness' }, svKnob);
+  const hue = el('div', { class: 'hpk-hue', tabindex: '0', role: 'slider', 'aria-label': 'Hue', 'aria-valuemin': '0', 'aria-valuemax': '360' }, hueKnob);
+  const swatch = el('span', { class: 'hpk-swatch' });
+  const code = el('span');
+  const presets = el('div', { class: 'hpk-presets', role: 'group', 'aria-label': 'Presets' });
+  const update = () => {
+    const rgb = hsvToRgb(hsv);
+    sv.style.backgroundColor = `hsl(${hsv[0]},100%,50%)`;
+    Object.assign(svKnob.style, { left: `${hsv[1] * 100}%`, top: `${(1 - hsv[2]) * 100}%`, background: css(rgb) });
+    Object.assign(hueKnob.style, { left: `${(hsv[0] / 360) * 100}%`, background: `hsl(${hsv[0]},100%,50%)` });
+    hue.setAttribute('aria-valuenow', String(Math.round(hsv[0])));
+    sv.setAttribute('aria-valuetext', `${Math.round(hsv[1] * 100)}% saturation, ${Math.round(hsv[2] * 100)}% brightness`);
+    swatch.style.background = css(rgb);
+    code.textContent = rgb.join(', ');
+    presets.replaceChildren(...PRESETS.map((p) => el('button', { type: 'button', style: { background: css(p) }, 'aria-label': `Colour ${p.join(', ')}`,
+      'aria-pressed': String(p.join() === rgb.join()), onclick: () => { hsv = rgbToHsv(p); update(); } })));
+  };
+  drag(sv, (x, y) => { hsv = [hsv[0], x, 1 - y]; update(); });
+  drag(hue, (x) => { hsv = [x * 360, hsv[1], hsv[2]]; update(); });
+  sv.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, 0.05], ArrowDown: [0, -0.05] }[e.key];
+    if (!d) return; e.preventDefault();
+    hsv = [hsv[0], Math.min(1, Math.max(0, hsv[1] + d[0])), Math.min(1, Math.max(0, hsv[2] + d[1]))]; update();
+  });
+  hue.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+    if (!d) return; e.preventDefault(); hsv = [(hsv[0] + d + 360) % 360, hsv[1], hsv[2]]; update();
+  });
+  update();
+  const dialog = el('div', { class: 'hpk-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': label },
+    el('h2', null, label), presets, sv, hue, el('div', { class: 'hpk-colorrow' }, swatch, code),
+    el('div', { class: 'hpk-actions' },
+      button('Cancel', { appearance: 'plain', onClick: closeOverlay }),
+      button('Done', { onClick: () => { closeOverlay(); onPick(hsvToRgb(hsv)); } })));
+  openOverlay(anchor, dialog, { dim: true });
+  (presets.querySelector('[aria-pressed=true]') || sv).focus({ preventScroll: true });
+}
+
+function colorField({ value = [255, 255, 255], onChange, label = 'Colour', disabled = false } = {}) {
+  let current = value;
+  const swatch = el('span', { class: 'hpk-swatch' });
+  const text = el('span');
+  const show = () => { swatch.style.background = css(current); text.textContent = current.join(', '); };
+  show();
+  const btn = el('button', { type: 'button', class: 'hpk-dd', 'aria-haspopup': 'dialog', 'aria-label': label, disabled,
+    onclick: () => openPicker(btn, current, label, (v) => { current = v; show(); onChange?.(v); }) }, swatch, text);
+  return btn;
+}
+return { colorCss, colorField };
+})();
+
+// --- components/controls.js
+M['components/controls.js'] = (() => {
+// Themed slider, number field, switch, checkbox and radio group, shaped like HA's own
+// ha-slider, number selector box, ha-switch and ha-checkbox, and reading the same HA variables. They replace native
+// input type=range / number / checkbox / radio (rule: no browser or OS controls).
+// Inside HA prefer sel(hass, {number: …}) / sel(hass, {boolean: {}}), which use HA's own.
+const { el, mdi } = M['core/el.js'];
+const { v } = M['theme/tokens.js'];
+
+const controlsCss = /* css */ `
+.hpk-slider{position:relative;flex:1;min-width:100px;height:44px;touch-action:none;cursor:pointer;outline:none}
+.hpk-slider::before{content:'';position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:${v('ha-slider-track-color')}}
+.hpk-slider .fill{position:absolute;left:0;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:${v('ha-slider-indicator-color')}}
+.hpk-slider .thumb{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:${v('ha-slider-thumb-color')}}
+.hpk-slider:focus-visible .thumb{outline:2px solid ${v('primary-color')};outline-offset:3px}
+.hpk-slider[aria-disabled=true]{opacity:.5;cursor:default}
+.hpk-range{display:flex;align-items:center;gap:${v('ha-space-3')}}
+.hpk-range .val{min-width:3.5em;text-align:right;color:${v('secondary-text-color')};font-variant-numeric:tabular-nums}
+.hpk-num{display:flex;align-items:center;gap:${v('ha-space-1')}}
+.hpk-num input{flex:1;min-width:0;text-align:center;font:inherit;color:${v('primary-text-color')};background:${v('input-fill-color')};
+  border:1px solid ${v('divider-color')};border-radius:${v('ha-border-radius-md')};min-height:44px;padding:0 ${v('ha-space-2')};box-sizing:border-box}
+.hpk-num input:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-num .unit{color:${v('secondary-text-color')}}
+.hpk-switch{position:relative;flex:none;width:48px;height:24px;padding:0;border-radius:9999px;cursor:pointer;box-sizing:border-box;
+  background:${v('ha-switch-background-color')};border:2px solid ${v('ha-switch-border-color')};-webkit-tap-highlight-color:transparent}
+.hpk-switch::before{content:'';position:absolute;inset:-10px -2px}
+.hpk-switch::after{content:'';position:absolute;top:50%;left:2px;width:14px;height:14px;margin-top:-7px;border-radius:50%;
+  background:${v('ha-switch-thumb-background-color')};transition:left .15s,width .15s,height .15s,margin .15s}
+.hpk-switch[aria-checked=true]{background:${v('ha-switch-checked-background-color')};border-color:${v('ha-switch-checked-border-color')}}
+.hpk-switch[aria-checked=true]::after{left:24px;width:18px;height:18px;margin-top:-9px;background:${v('ha-switch-checked-thumb-background-color')}}
+.hpk-switch:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:2px}
+.hpk-switch:disabled{opacity:.5;cursor:default}
+.hpk-checkbox,.hpk-radio{position:relative;flex:none;display:inline-grid;place-items:center;width:${v('ha-checkbox-size')};height:${v('ha-checkbox-size')};padding:0;margin:0;
+  box-sizing:border-box;border:2px solid ${v('ha-color-border-neutral-normal')};background:none;cursor:pointer;color:${v('ha-checkbox-checked-icon-color')};-webkit-tap-highlight-color:transparent}
+.hpk-checkbox{border-radius:${v('ha-checkbox-border-radius')}}
+.hpk-radio{border-radius:50%}
+.hpk-checkbox::before,.hpk-radio::before{content:'';position:absolute;inset:-10px}
+.hpk-checkbox svg{width:90%;height:90%;fill:currentColor;display:none}
+.hpk-checkbox[aria-checked=true],.hpk-checkbox[aria-checked=mixed]{background:${v('ha-color-fill-primary-loud-resting')};border-color:${v('ha-color-fill-primary-loud-resting')}}
+.hpk-checkbox[aria-checked=true] .on,.hpk-checkbox[aria-checked=mixed] .mixed{display:block}
+.hpk-radio[aria-checked=true]{border-color:${v('ha-color-fill-primary-loud-resting')}}
+.hpk-radio[aria-checked=true]::after{content:'';width:10px;height:10px;border-radius:50%;background:${v('ha-color-fill-primary-loud-resting')}}
+.hpk-checkbox:focus-visible,.hpk-radio:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:2px}
+.hpk-checkbox:disabled,.hpk-radio:disabled{opacity:.5;cursor:default}
+.hpk-radios{display:flex;flex-direction:column}
+.hpk-radios>label{display:flex;align-items:flex-start;gap:${v('ha-space-3')};padding:${v('ha-space-2')} 0;cursor:pointer}
+.hpk-radios>label>.hpk-radio{margin-top:2px}
+.hpk-radios>label>span{flex:1;min-width:0}
+`;
+
+const MINUS = 'M19,13H5V11H19V13Z';
+const PLUS = 'M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z';
+
+const decimals = (step) => (String(step).split('.')[1] || '').length;
+const snap = (n, min, max, step) => {
+  const s = Math.round((n - min) / step) * step + min;
+  return Number(Math.min(max, Math.max(min, s)).toFixed(decimals(step)));
+};
+
+// slider({value, min, max, step, onChange, label, unit, disabled})
+function slider({ value = 0, min = 0, max = 100, step = 1, onChange, label = '', unit = '', disabled = false } = {}) {
+  let current = snap(value, min, max, step);
+  const fill = el('div', { class: 'fill' });
+  const thumb = el('div', { class: 'thumb' });
+  const track = el('div', { class: 'hpk-slider', role: 'slider', tabindex: disabled ? '-1' : '0', 'aria-label': label,
+    'aria-valuemin': String(min), 'aria-valuemax': String(max), 'aria-disabled': String(disabled) }, fill, thumb);
+  const shown = el('span', { class: 'val' });
+  const draw = () => {
+    const p = ((current - min) / (max - min)) * 100;
+    fill.style.width = `${p}%`;
+    thumb.style.left = `${p}%`;
+    track.setAttribute('aria-valuenow', String(current));
+    track.setAttribute('aria-valuetext', `${current}${unit ? ' ' + unit : ''}`);
+    shown.textContent = `${current}${unit}`;
+  };
+  const set = (n) => { const next = snap(n, min, max, step); if (next === current) return; current = next; draw(); onChange?.(current); };
+  const at = (e) => { const r = track.getBoundingClientRect(); set(min + ((e.clientX - r.left) / r.width) * (max - min)); };
+  if (!disabled) {
+    track.addEventListener('pointerdown', (e) => { track.setPointerCapture(e.pointerId); track.focus({ preventScroll: true }); at(e); });
+    track.addEventListener('pointermove', (e) => { if (track.hasPointerCapture(e.pointerId)) at(e); });
+    track.addEventListener('keydown', (e) => {
+      const big = Math.max(step, (max - min) / 10);
+      const d = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: big, PageDown: -big }[e.key];
+      if (d != null) { e.preventDefault(); set(current + d); } else if (e.key === 'Home') { e.preventDefault(); set(min); } else if (e.key === 'End') { e.preventDefault(); set(max); }
+    });
+  }
+  draw();
+  return el('div', { class: 'hpk-range' }, track, shown);
+}
+
+// numberField({value, min, max, step, onChange, label, unit, disabled}): typed value plus −/+.
+function numberField({ value = 0, min = -Infinity, max = Infinity, step = 1, onChange, label = '', unit = '', disabled = false } = {}) {
+  let current = value;
+  const clamp = (n) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals(step)));
+  const input = el('input', { type: 'text', inputmode: step % 1 ? 'decimal' : 'numeric', 'aria-label': label, disabled, '.value': String(current),
+    onchange: (e) => { const n = parseFloat(e.target.value.replace(',', '.')); set(Number.isFinite(n) ? n : current); },
+    onkeydown: (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(current + (e.key === 'ArrowUp' ? step : -step)); } } });
+  const minus = el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': `Decrease ${label}`, disabled, onclick: () => set(current - step) }, mdi(MINUS));
+  const plus = el('button', { type: 'button', class: 'hpk-ibtn', 'aria-label': `Increase ${label}`, disabled, onclick: () => set(current + step) }, mdi(PLUS));
+  const set = (n) => {
+    const next = clamp(n);
+    input.value = String(next);
+    minus.disabled = disabled || next <= min;
+    plus.disabled = disabled || next >= max;
+    if (next !== current) { current = next; onChange?.(current); }
+  };
+  set(current);
+  return el('div', { class: 'hpk-num' }, minus, input, unit ? el('span', { class: 'unit' }, unit) : null, plus);
+}
+
+// switchToggle({checked, onChange, label, disabled}): HA-style on/off switch.
+function switchToggle({ checked = false, onChange, label = '', disabled = false } = {}) {
+  const btn = el('button', { type: 'button', class: 'hpk-switch', role: 'switch', 'aria-checked': String(!!checked), 'aria-label': label || null, disabled,
+    onclick: () => {
+      const next = btn.getAttribute('aria-checked') !== 'true';
+      btn.setAttribute('aria-checked', String(next));
+      onChange?.(next);
+    } });
+  return btn;
+}
+
+const CHECK = 'M9,20.42L2.79,14.21L5.62,11.38L9,14.77L18.88,4.88L21.71,7.71L9,20.42Z';
+const DASH = 'M4,10H20V14H4V10Z';
+
+// checkbox({checked, mixed, onChange, label, disabled}): HA-style checkbox (ha-checkbox look).
+// `mixed` shows the indeterminate state (e.g. a "select all" over a partial selection).
+function checkbox({ checked = false, mixed = false, onChange, label = '', disabled = false } = {}) {
+  const btn = el('button', { type: 'button', class: 'hpk-checkbox', role: 'checkbox', 'aria-label': label || null, disabled,
+    'aria-checked': mixed ? 'mixed' : String(!!checked),
+    onclick: (e) => {
+      e.stopPropagation();
+      const next = btn.getAttribute('aria-checked') !== 'true';
+      btn.setAttribute('aria-checked', String(next));
+      onChange?.(next);
+    } },
+  mdi(CHECK, { class: 'on' }), mdi(DASH, { class: 'mixed' }));
+  return btn;
+}
+
+// radioGroup({options: [{value, label: string|Node}], value, onChange, label, disabled}):
+// a vertical list of HA-style radios with arrow-key movement, like HA's radio lists.
+function radioGroup({ options = [], value, onChange, label = '', disabled = false } = {}) {
+  let current = value;
+  const radios = [];
+  const pick = (v, focus) => {
+    current = v;
+    radios.forEach((r) => { const on = r.dataset.value === String(v); r.setAttribute('aria-checked', String(on)); r.tabIndex = on ? 0 : -1; if (on && focus) r.focus(); });
+    onChange?.(v);
+  };
+  const group = el('div', { class: 'hpk-radios', role: 'radiogroup', 'aria-label': label || null,
+    onkeydown: (e) => {
+      const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!d || disabled) return;
+      e.preventDefault();
+      const i = options.findIndex((o) => o.value === current);
+      pick(options[(i + d + options.length) % options.length].value, true);
+    } },
+  options.map((o) => {
+    const r = el('button', { type: 'button', class: 'hpk-radio', role: 'radio', disabled, tabindex: o.value === current ? '0' : '-1',
+      'aria-checked': String(o.value === current), dataset: { value: String(o.value) },
+      'aria-label': typeof o.label === 'string' ? o.label : (o.name || null) });
+    radios.push(r);
+    return el('label', { onclick: (e) => { if (!disabled && !e.target.closest?.('.help')) { e.preventDefault(); if (current !== o.value) pick(o.value); } } }, r, el('span', null, o.label));
+  }));
+  if (!radios.some((r) => r.tabIndex === 0) && radios[0]) radios[0].tabIndex = 0;
+  return group;
+}
+return { controlsCss, slider, numberField, switchToggle, checkbox, radioGroup };
+})();
+
+// --- ha/sel.js
+M['ha/sel.js'] = (() => {
+// sel(): one-line native HA field. Inside HA's frontend it is
+// HA's own <ha-selector>, the same pickers as automations and blueprints, so any
+// selector (text, number, boolean, select, entity, time, color_rgb, ...) just works and
+// follows the theme. Where ha-selector isn't available (ingress iframe) it falls back to
+// the kit's own themed components (dropdown, date/time and colour pickers), never
+// native browser pickers.
+//
+//   sel(hass, {number: {min: 0, max: 100, mode: 'slider'}}, 40, (v) => state.level = v, {label: 'Level'})
+const { el } = M['core/el.js'];
+const { dropdown } = M['components/menu.js'];
+const { dateTimeField } = M['components/datetime.js'];
+const { colorField } = M['components/color.js'];
+const { slider, numberField, switchToggle } = M['components/controls.js'];
+const { v, rgb } = M['theme/tokens.js'];
+
+const selCss = /* css */ `
+ha-selector{display:block}
+.hpk-field{display:flex;flex-direction:column;gap:${v('ha-space-1')};min-width:0}
+.hpk-field>.hpk-label{font-size:${v('ha-font-size-s')};color:${v('secondary-text-color')}}
+.hpk-text{font:inherit;color:${v('primary-text-color')};background:${v('input-fill-color')};border:1px solid ${v('divider-color')};border-radius:${v('ha-border-radius-md')};min-height:44px;box-sizing:border-box;width:100%}
+.hpk-text{padding:${v('ha-space-2')} ${v('ha-space-3')}}
+.hpk-text:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:1px}
+.hpk-field .hpk-helper{font-size:${v('ha-font-size-s')};color:${v('secondary-text-color')}}
+.hpk-check{flex-direction:row;align-items:center;justify-content:space-between;min-height:44px}
+`;
+
+// Make sure HA has registered ha-selector. HA lazy-loads it; a dashboard or panel that
+// hasn't opened an editor yet may not have it. Loading a card editor pulls it in.
+async function loadHaSelector() {
+  if (customElements.get('ha-selector')) return true;
+  try {
+    const helpers = await cardHelpers();
+    if (helpers) {
+      for (const type of ['tile', 'entities']) {
+        const c = await helpers.createCardElement({ type, entity: 'sun.sun', entities: [] }); // scan:allow (HA built-in)
+        await c?.constructor?.getConfigElement?.();
+        if (customElements.get('ha-selector')) break;
+      }
+    }
+  } catch { /* fall through to fallback inputs */ }
+  if (!customElements.get('ha-selector')) {
+    await Promise.race([customElements.whenDefined('ha-selector'), new Promise((r) => setTimeout(r, 2000))]);
+  }
+  return !!customElements.get('ha-selector');
+}
+
+// HA's card helpers. HA defines window.loadCardHelpers once its
+// dashboard code has loaded, which a custom panel opened directly hasn't done yet: load
+// that code the way HA's panel router does. Null outside HA.
+async function cardHelpers() {
+  if (typeof window.loadCardHelpers !== 'function' && customElements.get('partial-panel-resolver')) {
+    const resolver = document.createElement('partial-panel-resolver');
+    const getRoutes = resolver._getRoutes || resolver.getRoutes;
+    await getRoutes?.call(resolver, [{ component_name: 'lovelace', url_path: 'hpk-card-helpers' }])?.routes?.['hpk-card-helpers']?.load?.();
+  }
+  return typeof window.loadCardHelpers === 'function' ? window.loadCardHelpers() : null;
+}
+
+// One-line HA field. opts: {label, helper, required, class, ariaLabel}. ariaLabel names the
+// fallback control when the label is shown elsewhere (outside the field). `null` values from HA
+// (a cleared field) are passed to onChange as-is; callers decide whether to keep the old value.
+function sel(hass, selector, value, onChange, opts = {}) {
+  if (hass && customElements.get('ha-selector')) {
+    const node = el('ha-selector', { class: opts.class });
+    // Select and text fields default to required: otherwise HA shows a clear (x) button whose
+    // empty value most apps ignore, so it would do nothing.
+    const type = Object.keys(selector)[0];
+    Object.assign(node, { hass, selector, value, required: opts.required ?? (type === 'select' || type === 'text') });
+    if (opts.label) node.label = opts.label;
+    if (opts.helper) node.helper = opts.helper;
+    node.addEventListener('value-changed', (e) => {
+      e.stopPropagation();
+      node.value = e.detail.value;
+      onChange(e.detail.value);
+    });
+    return node;
+  }
+  return fallback(selector, value, onChange, opts);
+}
+
+function fallback(selector, value, onChange, opts) {
+  const [type, cfg = {}] = Object.entries(selector)[0] || ['text', {}];
+  // The kit's own controls only: no native pickers, <select>, range, number or checkbox
+  // inputs (rule: no browser or OS controls).
+  const name = opts.label || opts.ariaLabel || type;
+  const helper = opts.helper ? el('div', { class: 'hpk-helper' }, opts.helper) : null;
+  const unit = cfg.unit_of_measurement || '';
+  if (type === 'boolean') {
+    return el('div', { class: ['hpk-field', 'hpk-check', opts.class] },
+      opts.label ? el('span', null, opts.label) : null, switchToggle({ checked: !!value, onChange, label: name }));
+  }
+  let input;
+  if (type === 'select') {
+    input = dropdown({ options: cfg.options || [], value, onChange, label: name });
+  } else if (type === 'time' || type === 'date' || type === 'datetime') {
+    input = dateTimeField({ mode: type, value: value ?? '', onChange, label: name });
+  } else if (type === 'color_rgb') {
+    input = colorField({ value: Array.isArray(value) ? value : [255, 255, 255], onChange, label: name });
+  } else if (type === 'number') {
+    const o = { value: Number(value ?? cfg.min ?? 0), min: cfg.min ?? 0, max: cfg.max ?? 100, step: cfg.step ?? 1, onChange, label: name, unit };
+    input = cfg.mode === 'box' ? numberField(o) : slider(o);
+  } else {
+    input = el('input', { type: 'text', class: 'hpk-text', 'aria-label': name, '.value': value ?? '',
+      placeholder: type === 'entity' ? 'domain.object_id' : null,
+      oninput: (e) => onChange(e.target.value) });
+  }
+  return el('div', { class: ['hpk-field', opts.class] }, opts.label ? el('span', { class: 'hpk-label' }, opts.label) : null, input, helper);
+}
+return { selCss, loadHaSelector, cardHelpers, sel };
+})();
+
+// --- components/dialog.js
+M['components/dialog.js'] = (() => {
+// ask(): a confirm dialog drawn with HA's dialog look and theme variables. Replaces
+// window.confirm()/alert() (rule: no browser or OS pop-ups). Works inside HA's frontend
+// and on an ingress page alike.
+//
+//   if (await ask(button, {title: 'Remove tablet?', text: '…', confirm: 'Remove', danger: true})) …
+//
+// anchor: any element in the app's shadow root (the clicked button is ideal), or the
+//   shadow root itself. The dialog is appended there; focus returns to it afterwards.
+// opts:
+//   title (required), text, items (list of strings or nodes, e.g. the changes to apply),
+//   confirm ('OK'), cancel ('Cancel'; null for a notice with one button), danger (red confirm,
+//   and Cancel gets focus first), check ({label, sub, checked}: an extra checkbox; its
+//   `checked` is updated in place, so read it after the promise resolves).
+// Resolves true when confirmed; false on Cancel, Escape or a tap outside.
+const { el } = M['core/el.js'];
+const { v } = M['theme/tokens.js'];
+const { openOverlay, closeOverlay } = M['components/overlay.js'];
+const { button } = M['components/card.js'];
+const { checkbox } = M['components/controls.js'];
+
+const dialogCss = /* css */ `
+.hpk-dialog p{margin:0 0 ${v('ha-space-2')};line-height:${v('ha-line-height-normal')};color:${v('secondary-text-color')}}
+.hpk-dialog ul{margin:${v('ha-space-2')} 0 0;padding-left:${v('ha-space-5')};line-height:${v('ha-line-height-normal')}}
+.hpk-dialog .hpk-dcheck{display:flex;gap:${v('ha-space-3')};align-items:flex-start;margin-top:${v('ha-space-4')};padding:${v('ha-space-3')};
+  border-radius:${v('ha-border-radius-lg')};background:${v('secondary-background-color')};cursor:pointer}
+.hpk-dialog .hpk-dcheck>.hpk-checkbox{margin-top:2px}
+.hpk-dialog .hpk-dcheck small{display:block;color:${v('secondary-text-color')};font-size:${v('ha-font-size-s')}}
+`;
+
+function ask(anchor, opts = {}) {
+  const { title, text, items, confirm = 'OK', cancel = 'Cancel', danger = false, check } = opts;
+  return new Promise((resolve) => {
+    let result = false;
+    const done = (ok) => { result = ok; closeOverlay(); };
+    const box = check ? checkbox({ checked: !!check.checked, label: check.label, onChange: (on) => { check.checked = on; } }) : null;
+    const cancelBtn = cancel ? button(cancel, { appearance: 'plain', onClick: () => done(false) }) : null;
+    const okBtn = button(confirm, { appearance: 'accent', variant: danger ? 'danger' : 'brand', onClick: () => done(true) });
+    const dialog = el('div', { class: 'hpk-dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title },
+      el('h2', null, title),
+      text ? el('p', null, text) : null,
+      items?.length ? el('ul', null, items.map((i) => el('li', null, i))) : null,
+      check ? el('div', { class: 'hpk-dcheck', onclick: () => box.click() }, box,
+        el('span', null, check.label, check.sub ? el('small', null, check.sub) : null)) : null,
+      el('div', { class: 'hpk-actions' }, cancelBtn, okBtn));
+    openOverlay(anchor, dialog, { dim: true, modal: true, onClose: () => resolve(result) });
+    setTimeout(() => ((danger && cancelBtn) || okBtn).focus?.({ preventScroll: true }), 0);
+  });
+}
+return { dialogCss, ask };
+})();
+
+// --- index.js
+M['index.js'] = (() => {
+// ha-panel-kit public API. Plain ES module, no dependencies, no build step required.
+// Nothing here registers global custom elements, so several apps can load different
+// kit versions on the same HA page without "already defined" collisions.
+const { tokens } = M['theme/tokens.js'];
+const { helpCss } = M['components/help.js'];
+const { cardCss } = M['components/card.js'];
+const { layoutCss } = M['layout/cols.js'];
+const { selCss } = M['ha/sel.js'];
+const { overlayCss } = M['components/overlay.js'];
+const { dateTimeCss } = M['components/datetime.js'];
+const { colorCss } = M['components/color.js'];
+const { controlsCss } = M['components/controls.js'];
+const { dialogCss } = M['components/dialog.js'];
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// All kit CSS, for adopt(shadowRoot, kitCss) in one call.
+const kitCss = [tokens, helpCss, cardCss, layoutCss, selCss, overlayCss, dateTimeCss, colorCss, controlsCss, dialogCss].join('\n');
+
+const VERSION = '0.4.1';
+return { el: M['core/el.js'].el, svg: M['core/el.js'].svg, mdi: M['core/el.js'].mdi, hostContext: M['core/context.js'].hostContext, hasHa: M['core/context.js'].hasHa, tokens: M['theme/tokens.js'].tokens, v: M['theme/tokens.js'].v, rgb: M['theme/tokens.js'].rgb, HA_DEFAULTS: M['theme/tokens.js'].HA_DEFAULTS, BREAKPOINT: M['theme/tokens.js'].BREAKPOINT, TOUCH: M['theme/tokens.js'].TOUCH, adopt: M['theme/style.js'].adopt, syncThemeFromParent: M['theme/sync.js'].syncThemeFromParent, THEME_VARS: M['theme/sync.js'].THEME_VARS, helpLabel: M['components/help.js'].helpLabel, helpIcon: M['components/help.js'].helpIcon, hideTip: M['components/help.js'].hideTip, tipShown: M['components/help.js'].tipShown, onTipHide: M['components/help.js'].onTipHide, helpCss: M['components/help.js'].helpCss, cols: M['layout/cols.js'].cols, layoutCss: M['layout/cols.js'].layoutCss, card: M['components/card.js'].card, button: M['components/card.js'].button, cardCss: M['components/card.js'].cardCss, sel: M['ha/sel.js'].sel, loadHaSelector: M['ha/sel.js'].loadHaSelector, cardHelpers: M['ha/sel.js'].cardHelpers, selCss: M['ha/sel.js'].selCss, openOverlay: M['components/overlay.js'].openOverlay, closeOverlay: M['components/overlay.js'].closeOverlay, placeNear: M['components/overlay.js'].placeNear, overlayCss: M['components/overlay.js'].overlayCss, dropdown: M['components/menu.js'].dropdown, openMenu: M['components/menu.js'].openMenu, dateTimeField: M['components/datetime.js'].dateTimeField, dateTimeCss: M['components/datetime.js'].dateTimeCss, colorField: M['components/color.js'].colorField, colorCss: M['components/color.js'].colorCss, ask: M['components/dialog.js'].ask, dialogCss: M['components/dialog.js'].dialogCss, slider: M['components/controls.js'].slider, numberField: M['components/controls.js'].numberField, switchToggle: M['components/controls.js'].switchToggle, checkbox: M['components/controls.js'].checkbox, radioGroup: M['components/controls.js'].radioGroup, controlsCss: M['components/controls.js'].controlsCss, kitCss, VERSION };
+})();
+return M['index.js'];
+})();
+/* ha-panel-kit:end */
+  hpk.adopt(document, hpk.kitCss);
   const base = document.querySelector('meta[name="ingress-base"]').content.replace(/\/$/, '');
   const ICONS = {
     tunnel: 'M12,3A9,9 0 0,0 3,12V21H8V15A4,4 0 0,1 16,15V21H21V12A9,9 0 0,0 12,3M12,5A7,7 0 0,1 19,12V19H18V15A6,6 0 0,0 6,15V19H5V12A7,7 0 0,1 12,5Z',
@@ -415,32 +1600,10 @@
   }
 
   // ---------- Home Assistant theme ----------
-  const THEME_VARS = ['primary-background-color', 'secondary-background-color', 'card-background-color',
-    'primary-text-color', 'secondary-text-color', 'divider-color', 'primary-color', 'rgb-primary-color',
-    'text-primary-color', 'app-header-background-color', 'app-header-text-color', 'success-color',
-    'rgb-success-color', 'warning-color', 'rgb-warning-color', 'error-color', 'rgb-error-color',
-    'disabled-color', 'ha-card-border-radius', 'code-font-family', 'ha-font-family-body'];
-  let themeKey = '';
-  function syncTheme() {
-    let parentDoc;
-    try { parentDoc = window.parent !== window && window.parent.document; } catch (error) { return; }
-    if (!parentDoc) return;
-    const computed = getComputedStyle(parentDoc.documentElement);
-    const values = THEME_VARS.map(name => [name, computed.getPropertyValue(`--${name}`).trim()]).filter(([, v]) => v);
-    const key = JSON.stringify(values);
-    if (key === themeKey || !values.length) return;
-    themeKey = key;
-    const root = document.documentElement;
-    for (const [name, value] of values) root.style.setProperty(`--${name}`, value);
-    root.setAttribute('data-themed', '');
-    // Pick the form-control colour scheme from the theme's background brightness.
-    const bg = getComputedStyle(root).getPropertyValue('--primary-background-color').trim();
-    const probe = document.createElement('span');
-    probe.style.color = bg; document.body.append(probe);
-    const rgb = (getComputedStyle(probe).color.match(/\d+(\.\d+)?/g) || [255, 255, 255]).map(Number);
-    probe.remove();
-    root.style.colorScheme = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) < 128 ? 'dark' : 'light';
-  }
+  // The kit copies HA's theme variables from the parent frame every 2 s (everything the kit and
+  // this page read, including the old list: hpk.THEME_VARS) and sets the colour scheme.
+  let themeSync = null;
+  function syncTheme() { if (!themeSync) themeSync = hpk.syncThemeFromParent(document.documentElement); }
   // When HA's own narrow header is showing (phones), it already carries the panel title.
   function syncNarrow() {
     try {
@@ -517,67 +1680,39 @@
     const id = `s${++switchId}`;
     return el('div', {class: `row${heading ? ' heading' : ''}`},
       el('label', {class: 'grow', for: id}, el('div', {class: 'title'}, title), sub ? el('div', {class: `sub${tone ? ` ${tone}` : ''}`}, sub) : null),
-      el('input', {type: 'checkbox', role: 'switch', class: 'switch', id, checked, disabled, onchange: e => onChange(e.target.checked, e.target)}));
+      kitSwitch(id, checked, disabled, onChange));
   }
+  // The kit's HA-style switch (a button with role=switch), labelled by the row's <label for>.
+  function kitSwitch(id, checked, disabled, onChange) {
+    const sw = hpk.switchToggle({checked, disabled, onChange: on => onChange(on, control)});
+    sw.id = id;
+    const control = {get checked() { return sw.getAttribute('aria-checked') === 'true'; },
+      set checked(on) { sw.setAttribute('aria-checked', String(!!on)); }};
+    return sw;
+  }
+  // The kit's dropdown in place of a native <select>. options: [[value, text], …].
+  function pick(options, value, onChange, label, extra = {}) {
+    const node = hpk.dropdown({options: options.map(([v, text]) => ({value: v, label: text})), value, onChange, label,
+      placeholder: extra.placeholder, disabled: extra.disabled, class: extra.class});
+    if (extra.id) node.id = extra.id;
+    return node;
+  }
+  // Ask before a risky change, with HA's dialog look (never the browser's confirm()).
+  const ask = (text, opts = {}) => hpk.ask(document, {title: opts.title || 'Are you sure?', text, items: opts.items,
+    confirm: opts.confirm || 'Continue', danger: opts.danger !== false});
   function segmented(options, value, onChange, label) {
     return el('div', {class: 'seg', role: 'group', 'aria-label': label},
       options.map(([id, text]) => el('button', {type: 'button', 'aria-pressed': String(value === id), onclick: () => onChange(id)}, text)));
   }
   const chip = (text, tone = '', title) => el('span', {class: `chip${tone ? ` ${tone}` : ''}`, title}, text);
-  // A label followed by the shared "?" help icon, in one inline-flex wrapper (cross-app spec).
-  // `label` is the visible text, `text` the explanation shown in the floating tooltip.
-  // helpTip(text)/helpTip(key, text) stay as aliases so older call sites keep working; they place
-  // the icon with no label, carrying only the explanation.
-  function helpLabel(label, text) {
-    return el('span', {class: 'hl'},
-      el('span', {}, label),
-      el('button', {type: 'button', class: 'help', 'aria-label': `About ${typeof label === 'string' ? label : ''}`,
-        'aria-description': text}, icon(ICONS.help)));
-  }
-  function helpTip(a, b) {
-    const text = b === undefined ? a : b;
-    return el('button', {type: 'button', class: 'help', 'aria-label': 'Help', 'aria-description': text}, icon(ICONS.help));
-  }
+  // The shared "?" help icon (cross-app spec) from the kit: label + icon in one inline-flex
+  // wrapper, a floating tooltip on hover or keyboard focus, a mouse click never pins it, a touch
+  // tap toggles it and the next tap or scroll closes it, any re-render hides it.
+  // helpTip(text)/helpTip(key, text) stay as aliases for the icon without a label.
+  const helpLabel = (label, text) => hpk.helpLabel(label, text);
+  const helpTip = (a, b) => hpk.helpIcon(b === undefined ? a : b, 'this');
   const infoTip = helpTip;  // alias kept for existing call sites
-
-  // Floating "?" tooltip engine (cross-app spec): one tooltip at a time, appended to <body> and
-  // positioned by JS. Hover shows it on pointer devices; keyboard focus shows it; a mouse click
-  // never pins it; on touch a tap toggles it and the next tap anywhere or a scroll closes it.
-  let tip = null, touch = false;
-  function hideTip() { if (!tip) return; tip.off?.(); tip.node.remove(); tip = null; }
-  function showTip(btn, text, root = document.body) {
-    hideTip();
-    const r = btn.getBoundingClientRect(), w = Math.min(300, innerWidth - 16);
-    const n = document.createElement('div');
-    n.className = 'tip'; n.setAttribute('role', 'tooltip'); n.textContent = text;
-    n.style.left = Math.max(8, Math.min(r.left - 12, innerWidth - w - 8)) + 'px';
-    if (r.bottom < innerHeight * 0.6) n.style.top = (r.bottom + 8) + 'px';
-    else n.style.bottom = (innerHeight - r.top + 8) + 'px';
-    root.append(n); tip = {btn, node: n};
-  }
-  function wireHelp(btn, text, root) {
-    btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') showTip(btn, text, root); });
-    btn.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideTip(); });
-    btn.addEventListener('focus', () => { if (!touch) showTip(btn, text, root); });
-    btn.addEventListener('blur', () => { if (!touch) hideTip(); });
-    btn.addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; });
-    btn.addEventListener('click', e => {
-      e.preventDefault(); e.stopPropagation(); if (!touch) return;
-      if (tip?.btn === btn) { hideTip(); return; }
-      showTip(btn, text, root);
-      const close = ev => { if (!ev.composedPath().includes(btn)) hideTip(); };
-      tip.off = () => { removeEventListener('pointerdown', close, true); removeEventListener('scroll', close, true); };
-      setTimeout(() => { if (tip?.btn === btn) { addEventListener('pointerdown', close, true); addEventListener('scroll', close, true); } }, 0);
-    });
-  }
-  // Wire every "?" button after a render; the explanation rides on aria-description.
-  function wireAllHelp() {
-    for (const btn of document.querySelectorAll('.help')) {
-      if (btn._wired) continue;
-      btn._wired = true;
-      wireHelp(btn, btn.getAttribute('aria-description') || '');
-    }
-  }
+  const hideTip = hpk.hideTip;
 
   // Lay a page's cards out in two columns on wide screens (a no-op container on phones).
   const cols2 = (...cards) => el('div', {class: 'cols2'}, cards);
@@ -614,7 +1749,6 @@
     const panelScroll = document.querySelector('.panel-body')?.scrollTop || 0;
     const panel = state.caller && state.status?.paired ? renderCallerPanel() : null;
     document.getElementById('app').replaceChildren(...[top, el('main', {}, status, body), panel].filter(Boolean));
-    wireAllHelp();  // attach hover/touch/keyboard behaviour to the freshly built "?" buttons
     document.body.classList.toggle('locked', !!panel);
     if (scroll) window.scrollTo(0, scroll);
     const panelBody = document.querySelector('.panel-body');
@@ -688,7 +1822,7 @@
     await act(() => api('claim-code', {}), 'Setup code created. Add its hash to web.config next.');
   }
   async function replaceCode() {
-    if (!confirm('Make a new setup code? The old one stops working, so you’ll need to replace the hash in web.config again.')) return;
+    if (!await ask('The old one stops working, so you’ll need to replace the hash in web.config again.', {title: 'Make a new setup code?', confirm: 'Make a new code', danger: false})) return;
     await act(() => api('claim-code', {}), 'New setup code created. Replace the hash in web.config.');
   }
   async function pair(event) {
@@ -918,7 +2052,7 @@
       const warning = viaTunnel()
         ? 'You are using Home Assistant through the tunnel right now. Turning forwarding off will disconnect this page, and you will need to turn it back on from your home network. Turn it off?'
         : 'Turn forwarding off? The public URL will stop reaching Home Assistant until you turn it back on.';
-      if (!confirm(warning)) { input.checked = true; return; }
+      if (!await ask(warning, {title: 'Turn forwarding off?', confirm: 'Turn off'})) { input.checked = true; return; }
     }
     await act(() => api(on ? 'enable' : 'disable', {}), on ? 'Forwarding is on.' : 'Forwarding is off.');
   }
@@ -997,10 +2131,8 @@
         const input = document.getElementById('activity-search');
         if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
       }});
-    const countryPick = groups.length || state.country ? el('select', {'aria-label': 'Country', id: 'activity-country',
-      onchange: e => { state.country = e.target.value; state.callerShown = 25; render(); }},
-      el('option', {value: '', selected: !state.country}, 'All countries'),
-      groups.map(g => el('option', {value: g.code, selected: g.code === state.country}, `${countryName(g.code)} (${g.callers})`))) : null;
+    const countryPick = groups.length || state.country ? pick([['', 'All countries'], ...groups.map(g => [g.code, `${countryName(g.code)} (${g.callers})`])],
+      state.country, v => { state.country = v; state.callerShown = 25; render(); }, 'Country', {id: 'activity-country'}) : null;
 
     const callerRow = row => {
       const pick = () => openCaller(row.ip);
@@ -1149,8 +2281,7 @@
             : el('div', {class: 'row'},
               el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Block this address'),
                 el('div', {class: 'sub'}, 'The relay turns it away before it reaches Home Assistant.')),
-              el('select', {id: 'panel-minutes', 'aria-label': 'Block for', onchange: e => { state.blockMinutes = e.target.value; }},
-                BLOCK_DURATIONS.map(([value, text]) => el('option', {value, selected: value === state.blockMinutes}, text))),
+              pick(BLOCK_DURATIONS, state.blockMinutes, v => { state.blockMinutes = v; }, 'Block for', {id: 'panel-minutes'}),
               el('button', {class: 'btn danger', disabled: state.busy, onclick: () => blockAddress(ip, signedIn, Number(state.blockMinutes) || null)}, icon(ICONS.block), 'Block')),
           el('div', {class: 'group'}, requests.length ? `Recent requests · ${requests.length}` : 'Recent requests'),
           requests.length ? requests.map(event => requestRow(event, false))
@@ -1176,8 +2307,7 @@
     const form = el('form', {class: 'inline-form', onsubmit: e => { e.preventDefault(); blockAddress(state.blockCidr.trim(), false, Number(state.blockMinutes) || null); }},
       el('input', {type: 'text', id: 'block-cidr', 'aria-label': 'Address or range to block', placeholder: 'Block an address or range, e.g. 203.0.113.0/24',
         value: state.blockCidr, autocomplete: 'off', spellcheck: 'false', oninput: e => { state.blockCidr = e.target.value; }}),
-      el('select', {id: 'block-minutes', 'aria-label': 'Block for', onchange: e => { state.blockMinutes = e.target.value; }},
-        BLOCK_DURATIONS.map(([value, text]) => el('option', {value, selected: value === state.blockMinutes}, text))),
+      pick(BLOCK_DURATIONS, state.blockMinutes, v => { state.blockMinutes = v; }, 'Block for', {id: 'block-minutes'}),
       el('button', {class: 'btn primary', type: 'submit', disabled: state.busy}, 'Block'));
     return el('section', {class: 'card'},
       el('div', {class: 'head'}, el('div', {class: 'grow'}, el('h2', {}, rows.length ? `Blocked addresses · ${rows.length}` : 'Blocked addresses'),
@@ -1209,7 +2339,7 @@
     const warning = mine ? `You are using ${state.myIp} right now. Blocking ${cidr} cuts this browser off from Home Assistant until you unblock it from your home network. Block it anyway?`
       : signedIn ? `${cidr} has signed in to Home Assistant before. Block it anyway?`
       : null;
-    if (warning && !confirm(warning)) return;
+    if (warning && !await ask(warning, {title: `Block ${cidr}?`, confirm: 'Block'})) return;
     await act(async () => {
       state.blocks = await api('blocks', {cidr, minutes});
       state.blockCidr = '';
@@ -1221,7 +2351,7 @@
   }
 
   async function clearHistory() {
-    if (!confirm('Clear all stored caller addresses? This can’t be undone.')) return;
+    if (!await ask('All stored caller addresses are removed. This can’t be undone.', {title: 'Clear caller history?', confirm: 'Clear'})) return;
     await act(async () => { await api('caller-ips/clear', {}); await refreshTelemetry(); }, 'Caller history cleared.');
   }
 
@@ -1247,10 +2377,10 @@
       if (!code) return;
       saveCountries({...c, codes: [...c.codes, code]}, allow ? `${countryName(code)} is allowed.` : c.mode === 'block' ? `${countryName(code)} is blocked.` : `${countryName(code)} added.`);
     };
-    const remove = code => {
+    const remove = async code => {
       const codes = c.codes.filter(x => x !== code);
       if (allow && !codes.length) {
-        if (!confirm(`${countryName(code)} is the only allowed country. Removing it turns the country rule off. Continue?`)) return;
+        if (!await ask(`${countryName(code)} is the only allowed country. Removing it turns the country rule off.`, {title: 'Turn the country rule off?', confirm: 'Remove'})) return;
         return saveCountries({...c, codes, mode: 'off'}, 'Country rule is off.');
       }
       saveCountries({...c, codes}, allow ? `${countryName(code)} is no longer allowed.` : c.mode === 'block' ? `${countryName(code)} is no longer blocked.` : `${countryName(code)} removed.`);
@@ -1293,9 +2423,9 @@
               (!allow && counts[code]) ? el('span', {class: 'count', title: `${fmt(counts[code])} blocked`}, fmt(counts[code])) : null,
               el('button', {class: 'chip-x', type: 'button', 'aria-label': `Remove ${countryName(code)}`, title: 'Remove', disabled: state.busy,
                 onclick: () => remove(code)}, '×'))),
-            el('select', {id: 'country-pick', class: 'chip-select', 'aria-label': allow ? 'Allow a country' : 'Block a country', disabled: state.busy, onchange: e => add(e.target.value)},
-              el('option', {value: '', selected: true}, allow ? '+ Allow a country' : c.mode === 'block' ? '+ Block a country' : '+ Add a country'),
-              available.map(([code, name]) => el('option', {value: code}, `${name} (${code})`)))),
+            pick(available.map(([code, name]) => [code, `${name} (${code})`]), '', add, allow ? 'Allow a country' : 'Block a country',
+              {id: 'country-pick', class: 'chip-select', disabled: state.busy,
+                placeholder: allow ? '+ Allow a country' : c.mode === 'block' ? '+ Block a country' : '+ Add a country'})),
           effectText ? el('div', {class: 'sub', style: 'margin-top:8px'}, effectText) : null)),
       seen.length ? el('div', {class: 'row'},
         el('div', {class: 'grow'}, el('div', {class: 'sub', style: 'margin:0 0 6px'}, allow ? 'Allow a country your callers came from' : 'Block a country your callers came from'),
@@ -1323,11 +2453,9 @@
           el('button', {class: 'chip-x', type: 'button', 'aria-label': `End travel mode for ${countryName(t.code)}`, title: 'End now', disabled: state.busy,
             onclick: () => saveTravel(travel.filter(x => x.code !== t.code), `Travel mode for ${countryName(t.code)} ended.`)}, '×')))) : null,
         el('div', {class: 'actions', style: 'margin-top:8px'},
-          el('select', {id: 'travel-pick', 'aria-label': 'Country to let through', onchange: e => { state.travelPick = e.target.value; }},
-            el('option', {value: '', selected: !state.travelPick}, 'Pick a country…'),
-            options.map(([code, name]) => el('option', {value: code, selected: code === state.travelPick}, `${name} (${code})`))),
-          el('select', {id: 'travel-days', 'aria-label': 'For how long', onchange: e => { state.travelDays = e.target.value; }},
-            TRAVEL_DAYS.map(([value, text]) => el('option', {value, selected: value === state.travelDays}, text))),
+          pick(options.map(([code, name]) => [code, `${name} (${code})`]), state.travelPick, v => { state.travelPick = v; }, 'Country to let through',
+            {id: 'travel-pick', placeholder: 'Pick a country…'}),
+          pick(TRAVEL_DAYS, state.travelDays, v => { state.travelDays = v; }, 'For how long', {id: 'travel-days'}),
           el('button', {class: 'btn', disabled: state.busy, onclick: () => {
             const code = state.travelPick;
             if (!code) { say('Pick the country you’re going to.', true); render(); return; }
@@ -1347,9 +2475,8 @@
     const saved = state.status.lockdown;
     const draft = state.lockdownDraft || (state.lockdownDraft = {...saved});
     const numberField = (key, label, min, max) => el('div', {style: 'min-width:150px'},
-      el('label', {class: 'field', for: `lock-${key}`}, label),
-      el('input', {type: 'number', id: `lock-${key}`, min: String(min), max: String(max), step: '1', value: String(draft[key]),
-        style: 'width:100%', oninput: e => { draft[key] = e.target.value; }}));
+      el('label', {class: 'field'}, label),
+      hpk.numberField({value: num(draft[key]), min, max, step: 1, label, onChange: v => { draft[key] = String(v); }}));
     return el('section', {class: 'card'},
       toggleRow(helpLabel('Automatic lockdown', saved.enabled
           ? 'Signed-in addresses are never blocked automatically. This stands in for Home Assistant’s own IP ban, which can’t see real visitor addresses behind the tunnel.'
@@ -1459,9 +2586,8 @@
       el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Add a place'),
         el('div', {class: 'sub'}, 'Send alerts to more than one place at once.')),
       available.length
-        ? el('select', {id: 'notify-add', 'aria-label': 'Add a place', disabled: state.busy, onchange: e => addPlace(e.target.value)},
-            el('option', {value: '', selected: true}, '+ Add'),
-            available.map(target => el('option', {value: target}, notifyLabel(target))))
+        ? pick(available.map(target => [target, notifyLabel(target)]), '', addPlace, 'Add a place',
+            {id: 'notify-add', class: 'chip-select', disabled: state.busy, placeholder: '+ Add'})
         : el('div', {class: 'sub'}, 'Every place is already added.'));
 
     return section(helpLabel('Notifications', 'Alerts always appear in the Overview timeline. Here you pick where else they go — and each place chooses its own alerts.'), null, null,
@@ -1501,7 +2627,7 @@
   }
 
   async function rotateKey() {
-    if (!confirm('Rotate the connector key? The tunnel drops for a few seconds while the connector reconnects with the new key.')) return;
+    if (!await ask('The tunnel drops for a few seconds while the connector reconnects with the new key.', {title: 'Rotate the connector key?', confirm: 'Rotate', danger: false})) return;
     await act(async () => {
       const result = await api('rotate-key', {});
       if (!result.rotated) throw new Error('The relay hasn’t confirmed the new key yet. Home Tunnel keeps trying; both keys work meanwhile.');
@@ -1510,12 +2636,12 @@
 
   async function unpairRelay() {
     const self = viaTunnel();
-    if (!confirm(`${self ? 'You are using Home Assistant through the tunnel right now; this page will disconnect. ' : ''}Unpair from ${state.status.relay_url}? The tunnel stops, and pairing again needs a new setup code and web.config hash.`)) return;
+    if (!await ask(`${self ? 'You are using Home Assistant through the tunnel right now; this page will disconnect. ' : ''}The tunnel stops, and pairing again needs a new setup code and web.config hash.`, {title: `Unpair from ${state.status.relay_url}?`, confirm: 'Unpair'})) return;
     await act(async () => {
       try {
         await api('unpair', {});
       } catch (error) {
-        if (!confirm(`${error.message}\n\nUnpair only here? The relay keeps its old pairing until you delete App_Data\\home-tunnel-state.json on the IIS host.`)) throw error;
+        if (!await ask(`${error.message} The relay keeps its old pairing until you delete App_Data\\home-tunnel-state.json on the IIS host.`, {title: 'Unpair only here?', confirm: 'Unpair here'})) throw error;
         await api('unpair', {force: true});
       }
       state.tab = 'overview';
@@ -1566,7 +2692,7 @@
       ruleBlocks(value, mine) && !ruleBlocks(current, mine) ? `This blocks ${countryName(mine)}, where you are connecting from: this browser will be cut off until you change the rule from your home network.` : null,
       newly.length ? `New requests from ${nameList([...new Set(newly.map(row => state.countries[row.ip]))])} will be denied right away${signed ? `, including callers that signed in to Home Assistant` : ''}.` : null,
     ].filter(Boolean);
-    if (lines.length && !confirm(`${lines.join('\n\n')}\n\nSave the rule?`)) { render(); return; }
+    if (lines.length && !await ask(null, {title: 'Save the rule?', items: lines, confirm: 'Save'})) { render(); return; }
     let ok = false;
     await act(async () => { await api('settings', {countries: value}); ok = true; await refreshBlocks(); });
     if (ok) { say(done); render(); }

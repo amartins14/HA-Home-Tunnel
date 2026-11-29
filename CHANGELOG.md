@@ -2,6 +2,13 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## Unreleased
+
+- The setup page now uses ha-panel-kit 0.4.1 (MIT), bundled inline in the page, so it still needs no extra files and keeps its strict Content-Security-Policy.
+  - No browser pop-ups or native controls: the browser's confirm dialogs are Home Assistant-style dialogs that list what will happen; dropdowns, the lockdown number boxes and the switches are the kit's Home Assistant-style controls.
+  - Base Home Assistant look: the page reads Home Assistant's theme variables only, with Home Assistant's current defaults when it can't read the theme. Cards use Home Assistant's card variables and buttons are pill-shaped. Charts stay as they are, in theme colours.
+  - The "?" help and the live theme sync come from the kit (same behaviour; the theme sync now also copies Home Assistant's card, font and header variables).
+
 ## 0.7.18
 
 - Fix: 0.7.17 wouldn't connect. Its new country-enforcement module was left out of the add-on image, so the connector crash-looped and the tunnel never came up. The module is now included (and a build check makes sure none is missed again).
