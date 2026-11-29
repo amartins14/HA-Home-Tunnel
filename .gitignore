@@ -21,3 +21,4 @@ bin/
 obj/
 TestResults/
 artifacts/
+custom_components/home_tunnel/frontend/_harness.html
