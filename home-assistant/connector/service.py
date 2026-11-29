@@ -334,9 +334,28 @@ def ingress_only(request):
     return request.remote == "172.30.32.2"
 
 
+def valid_api_token(request):
+    """True for an /api request that carries the add-on's metrics token.
+
+    This lets the Home Assistant integration (the admin panel's WebSocket proxy) reach
+    the same setup API the ingress page uses, over the token link it already holds. The
+    ingress-only check is unchanged; this is an additional, /api-scoped allowance, so a
+    request still needs either the Supervisor ingress proxy or a valid token.
+    """
+    if not request.path.startswith("/api/"):
+        return False
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return False
+    presented = header[7:].strip()
+    if not CODE_PATTERN.fullmatch(presented):
+        return False
+    return hmac.compare_digest(presented, ensure_metrics_token())
+
+
 @web.middleware
 async def restrict_to_ingress(request, handler):
-    if not ingress_only(request):
+    if not (ingress_only(request) or valid_api_token(request)):
         raise web.HTTPForbidden()
     return await handler(request)
 
