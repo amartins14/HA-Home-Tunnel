@@ -168,15 +168,42 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
     def test_settings_validate_lockdown_and_notifications(self):
         events = {name: True for name in service.NOTIFY_EVENTS}
         service.valid_lockdown({"enabled": True, "denied": 20, "logins": 15, "minutes": 60})
-        service.valid_notifications({"target": "notify.mobile_app_phone", "events": events})
-        service.valid_notifications({"target": "", "events": events})
+        service.valid_notifications({"targets": []})
+        service.valid_notifications({"targets": [
+            {"target": "notify.mobile_app_phone", "enabled": True, "events": events},
+            {"target": "persistent_notification", "enabled": False, "events": events}]})
         for bad in ({"enabled": True, "denied": 1, "logins": 15, "minutes": 60},
                     {"enabled": "yes", "denied": 20, "logins": 15, "minutes": 60}, {}):
             with self.assertRaises(ValueError):
                 service.valid_lockdown(bad)
-        for target in ("notify.Bad", "light.kitchen", "notify.a/b", "persistent_notification.create"):
+        for target in ("notify.Bad", "light.kitchen", "notify.a/b", "persistent_notification.create", ""):
             with self.assertRaises(ValueError):
-                service.valid_notifications({"target": target, "events": events})
+                service.valid_notifications({"targets": [{"target": target, "enabled": True, "events": events}]})
+        for bad in ({"target": "notify.ok", "events": events},  # missing enabled
+                    {"target": "notify.ok", "enabled": "yes", "events": events},  # enabled not a bool
+                    {"target": "notify.ok", "enabled": True, "events": {"offline": True}}):  # wrong events
+            with self.assertRaises(ValueError):
+                service.valid_notifications({"targets": [bad]})
+        # The same place can't be added twice.
+        with self.assertRaises(ValueError):
+            service.valid_notifications({"targets": [{"target": "notify.a", "enabled": True, "events": events},
+                                                     {"target": "notify.a", "enabled": True, "events": events}]})
+
+    def test_old_single_notification_target_migrates_to_a_list(self):
+        events = {name: True for name in service.NOTIFY_EVENTS}
+        off = dict(events, signin=False)
+        self.assertEqual(service.migrate_notifications({"target": "notify.phone", "events": off}),
+                         {"targets": [{"target": "notify.phone", "enabled": True, "events": off}]})
+        # No target, or an unreadable value, becomes no places.
+        self.assertEqual(service.migrate_notifications({"target": "", "events": events}), {"targets": []})
+        self.assertEqual(service.migrate_notifications("nonsense"), {"targets": []})
+        # app_settings reads the old shape straight off disk and migrates it.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text(json.dumps({"notifications": {"target": "notify.phone", "events": events}}))
+            with patch.object(service, "SETTINGS", path):
+                self.assertEqual(service.app_settings()["notifications"],
+                                 {"targets": [{"target": "notify.phone", "enabled": True, "events": events}]})
 
     def test_country_settings_are_validated(self):
         self.assertEqual(service.valid_countries({"mode": "block", "codes": ["RU", "CN", "RU"], "minutes": None}),
@@ -534,6 +561,32 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
             service.log_event("forwarding", f"Event {n}")
         self.assertEqual(len(service.read_events()), service.EVENT_LIMIT)
         self.assertEqual(service.read_events()[0]["title"], f"Event {service.EVENT_LIMIT + 4}")
+
+    async def test_notify_reaches_every_enabled_place_that_wants_the_event(self):
+        events = {name: True for name in service.NOTIFY_EVENTS}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text(json.dumps({"notifications": {"targets": [
+                {"target": "notify.phone", "enabled": True, "events": events},
+                {"target": "persistent_notification", "enabled": True, "events": dict(events, blocked=False)},
+                {"target": "notify.tablet", "enabled": False, "events": events}]}}))
+            sent = []
+
+            async def deliver(target, event, title, message):
+                sent.append((target, event))
+                return target != "notify.phone"  # pretend the phone rejected it
+            with patch.object(service, "SETTINGS", path), patch.object(service, "deliver_notification", deliver):
+                # "blocked" goes to the phone (fails) and skips the bell (event off) and the disabled tablet.
+                self.assertFalse(await service.notify("blocked", "t", "m"))
+                self.assertEqual(sent, [("notify.phone", "blocked")])
+                sent.clear()
+                # "offline" reaches both enabled places; the bell accepts it, so the result is True.
+                self.assertTrue(await service.notify("offline", "t", "m"))
+                self.assertEqual(sent, [("notify.phone", "offline"), ("persistent_notification", "offline")])
+                sent.clear()
+                # The test button targets one place regardless of its event choices.
+                self.assertTrue(await service.notify("test", "t", "m", target="persistent_notification"))
+                self.assertEqual(sent, [("persistent_notification", "test")])
 
     def test_uptime_is_kept_as_runs_with_the_worst_state_per_minute(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -67,7 +67,7 @@ The paired address, the relay's response time, its HTTPS certificate (checked ev
 
 ### Notifications
 
-Pick where alerts go: Home Assistant's notification bell or any `notify` service, such as the Companion app on your phone. **Send test** checks it. Expand **Alerts** to turn each one off:
+Alerts always appear in the Overview timeline. Here you choose where else they go, and you can add more than one place: the Home Assistant notification bell, your phone, or any `notify` service. **Add a place** lists what's available. Each place has its own on/off switch and chooses which alerts it gets, so your phone can get everything while the bell only gets the important ones. **Send test** checks a place, and **Remove** drops it. (An earlier single choice is carried over as your first place.) The alerts are:
 
 | Alert | When |
 | --- | --- |

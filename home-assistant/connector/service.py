@@ -58,8 +58,9 @@ CERT_CHECK_INTERVAL = 6 * 60 * 60
 OFFLINE_ALERT_AFTER = 180
 NOTIFY_TARGET_PATTERN = re.compile(r"\A(persistent_notification|notify\.[a-z0-9_]{1,64})\Z")
 NOTIFY_EVENTS = ("offline", "signin", "attention", "blocked", "relay_update", "certificate")
+NOTIFY_TARGET_LIMIT = 10
 DEFAULT_LOCKDOWN = {"enabled": True, "denied": 20, "logins": 15, "minutes": 60}
-DEFAULT_NOTIFICATIONS = {"target": "", "events": {name: True for name in NOTIFY_EVENTS}}
+DEFAULT_NOTIFICATIONS = {"targets": []}
 COUNTRY_PATTERN = re.compile(r"\A[A-Z]{2}\Z")
 DEFAULT_COUNTRIES = {"mode": "off", "codes": [], "minutes": 30 * 24 * 60}
 TRAVEL_MAX_DAYS = 90
@@ -477,14 +478,38 @@ def valid_lockdown(value):
 
 
 def valid_notifications(value):
-    if not isinstance(value, dict) or set(value) != {"target", "events"}:
+    """A list of places alerts go to, each with its own on/off switch and chosen events."""
+    if not isinstance(value, dict) or set(value) != {"targets"} or not isinstance(value["targets"], list):
         raise ValueError("Invalid notification settings")
-    target, events = value["target"], value["events"]
-    if not isinstance(target, str) or (target and not NOTIFY_TARGET_PATTERN.fullmatch(target)):
-        raise ValueError("Pick persistent_notification or a notify service")
-    if not isinstance(events, dict) or set(events) != set(NOTIFY_EVENTS) or any(type(v) is not bool for v in events.values()):
-        raise ValueError("Invalid notification events")
-    return {"target": target, "events": dict(events)}
+    if len(value["targets"]) > NOTIFY_TARGET_LIMIT:
+        raise ValueError(f"Add at most {NOTIFY_TARGET_LIMIT} places")
+    targets, seen = [], set()
+    for item in value["targets"]:
+        if not isinstance(item, dict) or set(item) != {"target", "enabled", "events"}:
+            raise ValueError("Invalid notification target")
+        target, enabled, events = item["target"], item["enabled"], item["events"]
+        if not isinstance(target, str) or not NOTIFY_TARGET_PATTERN.fullmatch(target):
+            raise ValueError("Pick persistent_notification or a notify service")
+        if type(enabled) is not bool:
+            raise ValueError("Invalid notification target")
+        if not isinstance(events, dict) or set(events) != set(NOTIFY_EVENTS) or any(type(v) is not bool for v in events.values()):
+            raise ValueError("Invalid notification events")
+        if target in seen:
+            raise ValueError("Each place can only be added once")
+        seen.add(target)
+        targets.append({"target": target, "enabled": enabled, "events": dict(events)})
+    return {"targets": targets}
+
+
+def migrate_notifications(value):
+    """Turn the old single-target setting into the new list; anything unreadable becomes no places."""
+    if isinstance(value, dict) and isinstance(value.get("target"), str) and value["target"]:
+        events = value.get("events")
+        if not (isinstance(events, dict) and set(events) == set(NOTIFY_EVENTS)
+                and all(type(v) is bool for v in events.values())):
+            events = {name: True for name in NOTIFY_EVENTS}
+        return {"targets": [{"target": value["target"], "enabled": True, "events": dict(events)}]}
+    return {"targets": []}
 
 
 def valid_countries(value):
@@ -535,7 +560,7 @@ def app_settings():
     try:
         notifications = valid_notifications(notifications)
     except ValueError:
-        notifications = {"target": "", "events": dict(DEFAULT_NOTIFICATIONS["events"])}
+        notifications = migrate_notifications(notifications)
     return {"geolocation_enabled": settings.get("geolocation_enabled", False) is True,
             "lockdown": lockdown, "notifications": notifications, "countries": countries, "travel": travel}
 
@@ -1063,13 +1088,23 @@ async def ha_api(method, path, payload=None):
 
 
 async def notify(event, title, message, target=None, kind=None):
-    """Log the event, then send one notification if this event type is turned on. Never raises."""
+    """Log the event, then send it to every place that wants it. Never raises. True if any send worked."""
     if event != "test":
         log_event(kind or event, title, message)
-    settings = app_settings()["notifications"]
-    target = target or settings["target"]
-    if not target or (event != "test" and not settings["events"].get(event)):
-        return False
+    if target is not None:  # a single place, used by the test button
+        places = [target] if target else []
+    else:
+        places = [t["target"] for t in app_settings()["notifications"]["targets"]
+                  if t["enabled"] and t["events"].get(event)]
+    sent = False
+    for place in places:
+        if await deliver_notification(place, event, title, message):
+            sent = True
+    return sent
+
+
+async def deliver_notification(target, event, title, message):
+    """Send one notification to one place. Returns whether Home Assistant accepted it."""
     try:
         if target == "persistent_notification":
             await ha_api("POST", "/services/persistent_notification/create",
@@ -1078,7 +1113,7 @@ async def notify(event, title, message, target=None, kind=None):
             await ha_api("POST", f"/services/notify/{target.split('.', 1)[1]}", {"title": title, "message": message})
         return True
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, PermissionError, OSError):
-        LOG.warning("Notification %s could not be sent", event)
+        LOG.warning("Notification %s could not be sent to %s", event, target)
         return False
 
 

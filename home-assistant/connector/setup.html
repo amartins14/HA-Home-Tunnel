@@ -155,6 +155,15 @@
     .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px 16px;padding:4px 16px 16px}
     .tone-warn{color:var(--warning-color)}
     .tone-bad{color:var(--error-color)}
+    .tip{position:relative;display:inline-flex;vertical-align:middle;margin-left:6px}
+    .tip>button{border:0;background:none;padding:2px;margin:0;cursor:help;color:var(--secondary-text-color);display:inline-flex;border-radius:50%}
+    .tip>button:hover,.tip.open>button{color:var(--primary-color)}
+    .tip>button:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
+    .tip svg{width:17px;height:17px;fill:currentColor;display:block}
+    .tip-text{position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,70vw);
+      padding:10px 12px;border-radius:8px;background:var(--card-background-color);border:1px solid var(--divider-color);
+      box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:13px;font-weight:400;line-height:1.45;color:var(--primary-text-color);
+      text-transform:none;letter-spacing:normal;white-space:normal;text-align:left}
     details.more{border-top:1px solid var(--divider-color)}
     details.more>summary,details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}
     details.more>summary{padding:12px 16px;color:var(--primary-color);font-weight:500}
@@ -503,6 +512,14 @@
       options.map(([id, text]) => el('button', {type: 'button', 'aria-pressed': String(value === id), onclick: () => onChange(id)}, text)));
   }
   const chip = (text, tone = '', title) => el('span', {class: `chip${tone ? ` ${tone}` : ''}`, title}, text);
+  // A small "i" that reveals a longer explanation on hover and on tap. Open state lives in state.open.
+  function infoTip(key, text) {
+    const open = !!state.open[`tip:${key}`];
+    return el('span', {class: `tip${open ? ' open' : ''}`},
+      el('button', {type: 'button', title: text, 'aria-label': open ? 'Hide help' : 'Help', 'aria-expanded': String(open),
+        onclick: () => { state.open[`tip:${key}`] = !open; render(); }}, icon(ICONS.info)),
+      open ? el('span', {class: 'tip-text', role: 'note'}, text) : null);
+  }
 
   // ---------- render ----------
   let pendingRender = false;
@@ -1198,8 +1215,8 @@
             allow ? 'Allow ' : 'Block ', countryTag(g.code), countryName(g.code), el('span', {class: 'count'}, plural(g.callers, 'caller'))))))) : null,
       c.mode !== 'off' ? renderTravel() : null,
       c.mode !== 'off' ? el('div', {class: 'row'},
-        el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Block for'),
-          el('div', {class: 'sub'}, 'Applies to every address, signed in or not, about 15 seconds after its first request. Changing the rule lifts blocks it no longer wants at once.')),
+        el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Block for', infoTip('country-blockfor',
+          'Applies to every address, signed in or not, about 15 seconds after its first request. Changing the rule lifts blocks it no longer wants at once.')])),
         el('select', {id: 'country-minutes', disabled: state.busy, 'aria-label': 'Block for', onchange: e => saveCountries({...c, minutes: Number(e.target.value) || null}, 'Saved.')},
           BLOCK_DURATIONS.filter(([value]) => value !== '60').map(([value, text]) =>
             el('option', {value, selected: String(c.minutes ?? '') === value}, text)))) : null);
@@ -1251,9 +1268,12 @@
       el('input', {type: 'number', id: `lock-${key}`, min: String(min), max: String(max), step: '1', value: String(draft[key]),
         style: 'width:100%', oninput: e => { draft[key] = e.target.value; }}));
     return el('section', {class: 'card'},
-      toggleRow('Automatic lockdown', saved.enabled
-        ? `Blocks an address for ${duration(num(saved.minutes) * 60)} after ${saved.denied} denied answers or ${saved.logins} login attempts in 10 minutes. Signed-in addresses are never blocked automatically.`
-        : 'Off: noisy addresses are only reported. Home Assistant’s own IP ban can’t work behind the tunnel.', saved.enabled, on => saveLockdown({...saved, enabled: on}), state.busy, '', true),
+      toggleRow(['Automatic lockdown', infoTip('lockdown', saved.enabled
+          ? 'Signed-in addresses are never blocked automatically. This stands in for Home Assistant’s own IP ban, which can’t see real visitor addresses behind the tunnel.'
+          : 'Home Assistant’s own IP ban can’t see real visitor addresses behind the tunnel, so this stands in for it.')],
+        saved.enabled
+          ? `Blocks an address for ${duration(num(saved.minutes) * 60)} after ${saved.denied} denied answers or ${saved.logins} logins in 10 minutes.`
+          : 'Off: noisy addresses are only reported.', saved.enabled, on => saveLockdown({...saved, enabled: on}), state.busy, '', true),
       saved.enabled ? more('lockdown', 'Change thresholds',
         el('form', {onsubmit: e => { e.preventDefault(); saveLockdown({...saved, denied: Number(draft.denied), logins: Number(draft.logins), minutes: Number(draft.minutes)}); }},
           el('div', {class: 'fields'},
@@ -1310,37 +1330,60 @@
               (s.rotation_pending ? 'A new key is waiting for the relay to confirm it.' : 'The tunnel reconnects in a few seconds.'))),
           el('button', {class: 'btn', disabled: state.busy || !!needsRelay('rotate'), onclick: rotateKey}, icon(ICONS.key), 'Rotate')) : null,
         el('div', {class: 'row'},
-          el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Clear caller history'),
-            el('div', {class: 'sub'}, 'Forgets every stored caller address and sign-in marker. Blocks stay. Can’t be undone.')),
+          el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Clear caller history',
+              infoTip('clear-history', 'Forgets every stored caller address and sign-in marker. Blocks stay.')]),
+            el('div', {class: 'sub'}, 'Can’t be undone.')),
           el('button', {class: 'btn danger', disabled: state.busy || !callers.length, onclick: clearHistory}, icon(ICONS.delete), 'Clear')),
         s.paired ? el('div', {class: 'row'},
-          el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Unpair'),
-            el('div', {class: 'sub'}, 'Stops the tunnel; this app and the relay forget each other. Pairing again needs a new setup code.')),
+          el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Unpair',
+              infoTip('unpair', 'This app and the relay forget each other. Pairing again needs a new setup code and web.config hash.')]),
+            el('div', {class: 'sub'}, 'Stops the tunnel.')),
           el('button', {class: 'btn danger', disabled: state.busy, onclick: unpairRelay}, icon(ICONS.delete), 'Unpair')) : null),
     ];
   }
 
+  const notifyLabel = target => target === 'persistent_notification' ? 'Home Assistant bell' : target.replace(/^notify\./, 'Notify: ');
+
   function renderNotifications() {
     const s = state.status;
-    const n = s.notifications;
     if (!s.notifications_available) {
       return section('Notifications', null, null, el('div', {class: 'row'}, el('div', {class: 'grow sub warn'},
         'Home Assistant didn’t give this app API access, so it can’t send notifications. Restart the app after updating it; if this stays, reinstall it.')));
     }
     if (state.targets == null) loadTargets();
-    const targets = state.targets?.targets || ['persistent_notification'];
-    const label = target => target === 'persistent_notification' ? 'Home Assistant notifications (bell)' : target.replace(/^notify\./, 'Notify: ');
-    const save = changes => saveNotifications({...n, ...changes});
-    const on = NOTIFY_EVENTS.filter(([key]) => n.events[key]).length;
-    return section('Notifications', null, null,
-      el('div', {class: 'row'},
-        el('select', {id: 'notify-target', class: 'grow', 'aria-label': 'Send notifications to', disabled: state.busy, onchange: e => save({target: e.target.value})},
-          el('option', {value: '', selected: !n.target}, 'Don’t send notifications'),
-          [...new Set([...targets, ...(n.target ? [n.target] : [])])].map(target => el('option', {value: target, selected: target === n.target}, label(target)))),
-        el('button', {class: 'btn', disabled: state.busy || !n.target, onclick: testNotification}, 'Send test')),
-      state.targets?.error ? el('div', {class: 'pad sub warn'}, 'Couldn’t list notify services from Home Assistant; only the built-in option is shown.') : null,
-      n.target ? more('notify', `Alerts · ${on} of ${NOTIFY_EVENTS.length} on`, NOTIFY_EVENTS.map(([key, title, sub]) => toggleRow(title, sub, !!n.events[key],
-        value => save({events: {...n.events, [key]: value}}), state.busy))) : null);
+    const places = s.notifications.targets || [];
+    const known = state.targets?.targets || ['persistent_notification'];
+    const available = known.filter(target => !places.some(p => p.target === target));
+    const saveAt = (i, changes) => saveNotifications(places.map((p, j) => j === i ? {...p, ...changes} : p));
+
+    const place = (p, i) => {
+      const on = NOTIFY_EVENTS.filter(([key]) => p.events[key]).length;
+      const heading = [
+        el('span', {class: 'title', style: 'display:block'}, notifyLabel(p.target)),
+        el('span', {class: `sub${p.enabled ? '' : ' warn'}`, style: 'display:block;margin:0'},
+          p.enabled ? `${on} of ${NOTIFY_EVENTS.length} alerts` : 'Paused')];
+      return more(`notify:${p.target}`, heading,
+        toggleRow('Send alerts here', null, p.enabled, value => saveAt(i, {enabled: value}), state.busy),
+        NOTIFY_EVENTS.map(([key, title, sub]) => toggleRow([title, infoTip(`ev:${p.target}:${key}`, sub)], null, !!p.events[key],
+          value => saveAt(i, {events: {...p.events, [key]: value}}), state.busy || !p.enabled)),
+        el('div', {class: 'row'}, el('div', {class: 'grow'}),
+          el('button', {class: 'btn', disabled: state.busy || !p.enabled, onclick: () => testNotification(p.target)}, 'Send test'),
+          el('button', {class: 'btn text danger', disabled: state.busy, onclick: () => removePlace(i)}, 'Remove')));
+    };
+
+    const addRow = el('div', {class: 'row'},
+      el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Add a place'),
+        el('div', {class: 'sub'}, 'Send alerts to more than one place at once.')),
+      available.length
+        ? el('select', {id: 'notify-add', 'aria-label': 'Add a place', disabled: state.busy, onchange: e => addPlace(e.target.value)},
+            el('option', {value: '', selected: true}, '+ Add'),
+            available.map(target => el('option', {value: target}, notifyLabel(target))))
+        : el('div', {class: 'sub'}, 'Every place is already added.'));
+
+    return section(['Notifications', infoTip('notif', 'Alerts always appear in the Overview timeline. Here you pick where else they go — and each place chooses its own alerts.')], null, null,
+      places.length ? places.map(place) : el('div', {class: 'empty'}, 'No places yet. Alerts stay in the timeline until you add one.'),
+      state.targets?.error ? el('div', {class: 'pad sub warn'}, 'Couldn’t list notify services from Home Assistant; only the bell is offered.') : null,
+      addRow);
   }
 
   async function loadTargets() {
@@ -1349,17 +1392,28 @@
     render();
   }
 
+  async function addPlace(target) {
+    if (!target) return;
+    const events = Object.fromEntries(NOTIFY_EVENTS.map(([key]) => [key, true]));
+    state.open[`notify:${target}`] = true;
+    await saveNotifications([...(state.status.notifications.targets || []), {target, enabled: true, events}]);
+  }
+
+  async function removePlace(i) {
+    await saveNotifications((state.status.notifications.targets || []).filter((_, j) => j !== i));
+  }
+
   async function saveLockdown(value) {
     await act(async () => { await api('settings', {lockdown: value}); state.lockdownDraft = null; },
       value.enabled ? 'Automatic lockdown saved.' : 'Automatic lockdown is off.');
   }
 
-  async function saveNotifications(value) {
-    await act(() => api('settings', {notifications: value}), value.target ? 'Notification settings saved.' : 'Notifications are off.');
+  async function saveNotifications(targets) {
+    await act(() => api('settings', {notifications: {targets}}), targets.length ? 'Notifications saved.' : 'Notifications are off.');
   }
 
-  async function testNotification() {
-    await act(() => api('notify/test', {target: state.status.notifications.target}), 'Test notification sent.');
+  async function testNotification(target) {
+    await act(() => api('notify/test', {target}), 'Test notification sent.');
   }
 
   async function rotateKey() {
@@ -1395,15 +1449,16 @@
     const edition = db.month ? new Date(`${db.month}-15T00:00:00Z`).toLocaleDateString([], {month: 'long', year: 'numeric'}) : null;
     return section('Locations', null, null,
       el('div', {class: 'row'},
-        el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Country data'),
+        el('div', {class: 'grow'}, el('div', {class: 'title'}, ['Country data',
+            infoTip('country-data', 'Looked up inside this app, so no caller address is sent anywhere.')]),
           el('div', {class: `sub${db.available ? '' : ' warn'}`}, db.available
-            ? `${edition} edition, updated ${ago(new Date(db.downloaded_at * 1000).toISOString())}. Looked up inside this app, so no address is sent anywhere.`
+            ? `${edition} edition, updated ${ago(new Date(db.downloaded_at * 1000).toISOString())}.`
             : db.error === 'download_failed' ? 'Couldn’t download the country database. Retrying every 15 minutes.'
             : 'Downloading the country database (about 5 MB)…'),
           el('div', {class: 'sub'}, el('a', {href: 'https://db-ip.com', target: '_blank', rel: 'noopener noreferrer'}, 'IP geolocation by DB-IP'), ', CC BY 4.0.')),
         chip(db.available ? 'Ready' : db.error ? 'Unavailable' : 'Downloading', db.available ? 'ok' : 'warn')),
-      toggleRow('Show city names',
-        state.geoSaving ? 'Saving…' : 'Optional. Sends public caller addresses to ipapi.co for an approximate city. Countries don’t need this.',
+      toggleRow(['Show city names', infoTip('cities', 'Optional — country rules don’t need this.')],
+        state.geoSaving ? 'Saving…' : 'Sends public caller addresses to ipapi.co for an approximate city.',
         cities, setGeolocation, state.geoSaving),
       cities ? geoProblem(s.geolocation_status) : null);
   }
