@@ -4,6 +4,7 @@
 // tab by tab — Overview is live; the others are being moved over.
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
+  dropdown, numberField, textField, ask, helpLabel,
 } from './ha-panel-kit-0.5.2/index.js';
 
 const TABS = [
@@ -37,10 +38,13 @@ const SUPPORT_CSS = `
   .ht-muted { color: var(--secondary-text-color); padding: 8px 0; }
 `;
 
-const fmt = (value, digits = 0) => {
-  const n = Number(value);
-  return (Number.isFinite(n) ? n : 0).toLocaleString([], { maximumFractionDigits: digits });
-};
+const BLOCK_DURATIONS = [
+  ['60', '1 hour'], ['1440', '1 day'], ['10080', '1 week'], ['43200', '30 days'], ['', 'Until I unblock it'],
+];
+
+const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const fmt = (value, digits = 0) => num(value).toLocaleString([], { maximumFractionDigits: digits });
 function ago(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -50,6 +54,20 @@ function ago(iso) {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
   return date.toLocaleDateString([], { dateStyle: 'medium' });
+}
+function duration(seconds) {
+  seconds = Math.max(0, Math.round(num(seconds)));
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
+  if (d) return h ? `${d} d ${h} h` : `${d} d`;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  if (m) return `${m} min`;
+  return `${seconds} s`;
+}
+function until(epoch) {
+  if (!epoch) return 'until you unblock it';
+  const left = epoch * 1000 - Date.now();
+  if (left <= 0) return 'expiring';
+  return `for ${duration(left / 1000)} more`;
 }
 
 class HomeTunnelPanel extends HTMLElement {
@@ -62,6 +80,7 @@ class HomeTunnelPanel extends HTMLElement {
     this._state = {
       tab: (location.hash.slice(1) || 'overview'),
       status: null, telemetry: null, blocks: null, error: null, message: null, busy: false,
+      blockCidr: '', blockMinutes: '1440', lockdownDraft: null, open: {},
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -156,6 +175,8 @@ class HomeTunnelPanel extends HTMLElement {
         el('div', { class: 'ht-muted' }, st.error ? `Couldn't load Home Tunnel: ${st.error}` : 'Loading…')));
     } else if (st.tab === 'overview') {
       body.push(...this._overview());
+    } else if (st.tab === 'security') {
+      body.push(...this._security());
     } else {
       body.push(card({ title: TABS.find(([id]) => id === st.tab)[1] },
         el('div', { class: 'ht-muted' }, 'This section is being moved to the new panel.')));
@@ -237,6 +258,104 @@ class HomeTunnelPanel extends HTMLElement {
     return el('div', { class: 'ht-tile' },
       el('div', { class: 'ht-sub' }, label),
       el('b', {}, value));
+  }
+
+  _ask(text, opts = {}) {
+    return ask(this.shadowRoot, {
+      title: opts.title || 'Are you sure?', text, items: opts.items,
+      confirm: opts.confirm || 'Continue', danger: opts.danger !== false,
+    });
+  }
+
+  // ----- Security (blocks, automatic lockdown; country rule + travel next) -----
+  _security() {
+    const cards = [this._blocks(), this._lockdown()];
+    const auto = this._automatic();
+    if (auto) cards.push(auto);
+    return [el('div', { class: 'ht-cols2' }, ...cards.filter(Boolean))];
+  }
+
+  _blockRow(row) {
+    return el('div', { class: 'ht-row' },
+      el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-mono' }, row.cidr),
+        el('div', { class: 'ht-sub' }, [row.reason, until(row.until)].filter(Boolean).join(' · '))),
+      button('Unblock', { appearance: 'plain', disabled: this._state.busy, onClick: () => this._unblock(row.cidr) }));
+  }
+
+  _blocks() {
+    const rows = (this._state.blocks?.blocks || []).filter((r) => r.source === 'manual');
+    const form = el('div', { class: 'ht-row', style: 'gap:8px;align-items:flex-end;flex-wrap:wrap' },
+      el('div', { class: 'ht-grow', style: 'min-width:220px' }, textField({
+        value: this._state.blockCidr, label: 'Address or range',
+        placeholder: 'Block an address or range, e.g. 203.0.113.0/24',
+        onInput: (v) => { this._state.blockCidr = v; },
+      })),
+      dropdown({ options: BLOCK_DURATIONS.map(([value, label]) => ({ value, label })), value: this._state.blockMinutes,
+        label: 'Block for', onChange: (v) => { this._state.blockMinutes = v; } }),
+      button('Block', { appearance: 'filled', disabled: this._state.busy,
+        onClick: () => this._blockAddress(this._state.blockCidr.trim(), Number(this._state.blockMinutes) || null) }));
+    return card({ title: rows.length ? `Blocked addresses · ${rows.length}` : 'Blocked addresses' },
+      rows.length ? rows.map((r) => this._blockRow(r)) : el('div', { class: 'ht-muted' }, 'You haven’t blocked any addresses.'),
+      form);
+  }
+
+  _automatic() {
+    const rows = (this._state.blocks?.blocks || []).filter((r) => r.source === 'auto');
+    if (!rows.length) return null;
+    return card({ title: `Automatically blocked · ${rows.length}`,
+      help: 'Automatic lockdown blocked these for a burst of denied requests or login attempts. Each clears when its time runs out; unblock one early here.' },
+      rows.map((r) => this._blockRow(r)));
+  }
+
+  _lockdown() {
+    const saved = this._state.status.lockdown || { enabled: false, denied: 20, logins: 15, minutes: 60 };
+    const draft = this._state.lockdownDraft || (this._state.lockdownDraft = { ...saved });
+    const rows = [
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' },
+          helpLabel('Automatic lockdown', 'Signed-in addresses are never blocked automatically. This stands in for Home Assistant’s own IP ban, which can’t see real visitor addresses behind the tunnel.'),
+          el('div', { class: 'ht-sub' }, saved.enabled
+            ? `Blocks an address for ${duration(num(saved.minutes) * 60)} after ${saved.denied} denied answers or ${saved.logins} logins in 10 minutes.`
+            : 'Off: noisy addresses are only reported.')),
+        switchToggle({ checked: !!saved.enabled, label: 'Automatic lockdown', disabled: this._state.busy,
+          onChange: (on) => this._saveLockdown({ ...saved, enabled: on }) })),
+    ];
+    if (saved.enabled) {
+      const open = !!this._state.open.lockdown;
+      rows.push(el('div', { class: 'ht-row' },
+        button(open ? 'Hide thresholds' : 'Change thresholds', { appearance: 'plain',
+          onClick: () => { this._state.open.lockdown = !open; this._render(); } })));
+      if (open) {
+        const field = (key, label, min, max) => el('div', { style: 'min-width:150px' },
+          el('div', { class: 'ht-sub', style: 'margin:0 0 4px' }, label),
+          numberField({ value: num(draft[key]), min, max, step: 1, label, onChange: (v) => { draft[key] = v; } }));
+        rows.push(el('div', { class: 'ht-row', style: 'gap:12px;flex-wrap:wrap' },
+          field('denied', 'Denied answers in 10 min', 5, 1000),
+          field('logins', 'Login attempts in 10 min', 5, 1000),
+          field('minutes', 'Block for (minutes)', 5, 10080),
+          button('Save', { appearance: 'filled', disabled: this._state.busy,
+            onClick: () => this._saveLockdown({ ...saved, denied: num(draft.denied), logins: num(draft.logins), minutes: num(draft.minutes) }) })));
+        rows.push(el('div', { class: 'ht-sub' }, 'A login takes 2 to 3 attempts, so 15 attempts is about 5 failed logins.'));
+      }
+    }
+    return card({}, ...rows);
+  }
+
+  async _blockAddress(cidr, minutes) {
+    if (!cidr) { this._say('Enter an address or range to block.', true); return; }
+    await this._act(async () => {
+      this._state.blocks = await this._api('POST', 'blocks', { cidr, minutes });
+      this._state.blockCidr = '';
+    }, `Blocked ${cidr}.`);
+  }
+
+  async _unblock(cidr) {
+    await this._act(async () => { this._state.blocks = await this._api('POST', 'blocks/remove', { cidr }); }, `Unblocked ${cidr}.`);
+  }
+
+  async _saveLockdown(value) {
+    await this._act(async () => { await this._api('POST', 'settings', { lockdown: value }); this._state.lockdownDraft = null; }, 'Lockdown settings saved.');
   }
 }
 
