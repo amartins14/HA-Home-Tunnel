@@ -2,6 +2,11 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.15
+
+- The dashboard uses the whole window on wider screens: **Overview**, **Security** and **Settings** lay their cards out in two columns on desktop and landscape tablets, while phones keep the single column.
+- Less on-screen text, AdGuard-style. Each page now shows just what you need to make a choice, with the longer explanations tucked behind a small **?** next to the setting. Hover it on a computer; on a phone, tap to show it and tap away or scroll to close.
+
 ## 0.7.14
 
 - Notifications can now go to more than one place at once. Add the notification bell, your phone and any `notify` service side by side, each with its own on/off switch and its own choice of alerts — so your phone can get everything while the bell only gets what matters. **Add a place** and **Remove** manage the list, and **Send test** checks one place. Your existing single choice carries over as the first place.

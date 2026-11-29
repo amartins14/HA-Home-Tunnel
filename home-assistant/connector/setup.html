@@ -17,7 +17,7 @@
       --success-color:#43a047;--rgb-success-color:67,160,71;--warning-color:#ffa600;--rgb-warning-color:255,166,0;
       --error-color:#db4437;--rgb-error-color:219,68,55;--disabled-color:#bdbdbd;
       --ha-card-border-radius:12px;--code-font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
-      --ha-font-family-body:Roboto,"Segoe UI",Arial,sans-serif;
+      --ha-font-family-body:Roboto,"Segoe UI",Arial,sans-serif;--wrap:960px;
     }
     @media (prefers-color-scheme:dark){:root:not([data-themed]){
       --primary-background-color:#111;--secondary-background-color:#202020;--card-background-color:#1c1c1c;
@@ -29,7 +29,7 @@
     body{background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--ha-font-family-body);font-size:14px;-webkit-font-smoothing:antialiased}
     a{color:var(--primary-color)}
     .top{position:sticky;top:0;z-index:2;background:var(--app-header-background-color);color:var(--app-header-text-color);border-bottom:1px solid var(--divider-color)}
-    .bar{display:flex;align-items:center;gap:12px;height:56px;padding:0 16px;max-width:960px;margin:0 auto}
+    .bar{display:flex;align-items:center;gap:12px;height:56px;padding:0 16px;max-width:var(--wrap);margin:0 auto}
     .bar h1{font-size:20px;font-weight:400;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .ha-narrow .bar h1{visibility:hidden}
     .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:500;background:var(--secondary-background-color);white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
@@ -37,10 +37,18 @@
     .ok .dot,.dot.ok{background:var(--success-color);box-shadow:0 0 0 3px rgba(var(--rgb-success-color),.25)}
     .warn .dot,.dot.warn{background:var(--warning-color);box-shadow:0 0 0 3px rgba(var(--rgb-warning-color),.25)}
     .bad .dot,.dot.bad{background:var(--error-color);box-shadow:0 0 0 3px rgba(var(--rgb-error-color),.25)}
-    .tabs{display:flex;max-width:960px;margin:0 auto;padding:0 8px}
+    .tabs{display:flex;max-width:var(--wrap);margin:0 auto;padding:0 8px}
     .tabs button{border:0;background:none;color:var(--secondary-text-color);font:inherit;font-weight:500;padding:12px 16px;cursor:pointer;border-bottom:2px solid transparent;min-height:48px}
     .tabs button[aria-selected=true]{color:var(--primary-color);border-bottom-color:var(--primary-color)}
-    main{max-width:960px;margin:0 auto;padding:16px 16px 64px}
+    main{max-width:var(--wrap);margin:0 auto;padding:16px 16px 64px}
+    /* Two-column layouts on wide screens; a single column on phones (see @media below). */
+    .cols2{display:block}
+    @media (min-width:1000px){
+      :root{--wrap:1200px}
+      .cols2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;grid-auto-flow:row dense}
+      .cols2>.span2{grid-column:1/-1}
+      .cols2>.card{margin-bottom:0}
+    }
     .intro{color:var(--secondary-text-color);margin:4px 4px 16px;line-height:1.45}
     .card{background:var(--card-background-color);border-radius:var(--ha-card-border-radius);border:1px solid var(--divider-color);margin:0 0 12px;overflow:hidden}
     .head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px 10px}
@@ -157,13 +165,16 @@
     .tone-bad{color:var(--error-color)}
     .tip{position:relative;display:inline-flex;vertical-align:middle;margin-left:6px}
     .tip>button{border:0;background:none;padding:2px;margin:0;cursor:help;color:var(--secondary-text-color);display:inline-flex;border-radius:50%}
-    .tip>button:hover,.tip.open>button{color:var(--primary-color)}
+    .tip:hover>button,.tip.open>button,.tip>button:focus-visible{color:var(--primary-color)}
     .tip>button:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
     .tip svg{width:17px;height:17px;fill:currentColor;display:block}
-    .tip-text{position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,70vw);
+    .tip-text{display:none;position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,70vw);
       padding:10px 12px;border-radius:8px;background:var(--card-background-color);border:1px solid var(--divider-color);
       box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:13px;font-weight:400;line-height:1.45;color:var(--primary-text-color);
       text-transform:none;letter-spacing:normal;white-space:normal;text-align:left}
+    /* Rich tooltip on hover (pointer devices); .open is driven by JS for touch and keyboard. */
+    @media (hover:hover){.tip:hover .tip-text{display:block}}
+    .tip.open .tip-text,.tip>button:focus-visible~.tip-text{display:block}
     details.more{border-top:1px solid var(--divider-color)}
     details.more>summary,details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}
     details.more>summary{padding:12px 16px;color:var(--primary-color);font-weight:500}
@@ -259,6 +270,7 @@
   ICONS.bell = 'M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21';
   ICONS.lock = 'M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z';
   ICONS.download = 'M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z';
+  ICONS.help = 'M15.07,11.25L14.17,12.17C13.45,12.89 13,13.5 13,15H11V14.5C11,13.39 11.45,12.39 12.17,11.67L13.41,10.41C13.78,10.05 14,9.55 14,9C14,7.89 13.1,7 12,7A2,2 0 0,0 10,9H8A4,4 0 0,1 12,5A4,4 0 0,1 16,9C16,9.88 15.64,10.67 15.07,11.25M13,19H11V17H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z';
   const CHEVRON = 'M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z';
   const TABS = [['overview', 'Overview'], ['activity', 'Activity'], ['security', 'Security'], ['settings', 'Settings']];
   const WINDOWS = [[60, '1 h'], [360, '6 h'], [1440, '24 h']];
@@ -512,14 +524,39 @@
       options.map(([id, text]) => el('button', {type: 'button', 'aria-pressed': String(value === id), onclick: () => onChange(id)}, text)));
   }
   const chip = (text, tone = '', title) => el('span', {class: `chip${tone ? ` ${tone}` : ''}`, title}, text);
-  // A small "i" that reveals a longer explanation on hover and on tap. Open state lives in state.open.
-  function infoTip(key, text) {
-    const open = !!state.open[`tip:${key}`];
-    return el('span', {class: `tip${open ? ' open' : ''}`},
-      el('button', {type: 'button', title: text, 'aria-label': open ? 'Hide help' : 'Help', 'aria-expanded': String(open),
-        onclick: () => { state.open[`tip:${key}`] = !open; render(); }}, icon(ICONS.info)),
-      open ? el('span', {class: 'tip-text', role: 'note'}, text) : null);
+  // A small "?" that reveals a longer explanation. Pointer devices show it on hover; touch shows it
+  // on tap and closes on the next tap or a scroll (handled by the delegated listeners in start()).
+  // Accepts (text) or (key, text) — any leading key is ignored, kept for older call sites.
+  function helpTip(a, b) {
+    const text = b === undefined ? a : b;
+    return el('span', {class: 'tip'},
+      el('button', {type: 'button', 'aria-label': 'Help'}, icon(ICONS.help)),
+      el('span', {class: 'tip-text', role: 'note'}, text));
   }
+  const infoTip = helpTip;  // alias kept for existing call sites
+
+  // Touch/keyboard behaviour for the "?" tooltips. Hover is pure CSS; this adds tap-to-show on
+  // touch (closing on the next tap anywhere or on scroll) without pinning anything on a mouse click.
+  let openTip = null, lastPointerType = 'mouse';
+  function closeTip() { if (openTip) { openTip.classList.remove('open'); openTip = null; } }
+  document.addEventListener('pointerdown', e => {
+    lastPointerType = e.pointerType || 'mouse';
+    if (openTip && !openTip.contains(e.target)) closeTip();
+  }, true);
+  document.addEventListener('click', e => {
+    const tip = e.target.closest?.('.tip');
+    if (!tip || !e.target.closest('button')) return;
+    e.preventDefault(); e.stopPropagation();  // never toggle a wrapping label or clickable row
+    if (lastPointerType === 'mouse') { e.target.closest('button').blur(); return; }  // pointer devices use hover
+    if (openTip === tip) closeTip();
+    else { closeTip(); tip.classList.add('open'); openTip = tip; }
+  }, true);
+  window.addEventListener('scroll', closeTip, true);
+
+  // Lay a page's cards out in two columns on wide screens (a no-op container on phones).
+  const cols2 = (...cards) => el('div', {class: 'cols2'}, cards);
+  // Mark a card so it spans both columns in a cols2 grid.
+  const wide = node => { node?.classList?.add('span2'); return node; };
 
   // ---------- render ----------
   let pendingRender = false;
@@ -668,7 +705,8 @@
       el('div', {class: 'head'}, el('div', {class: `icon ${tunnel.tone}`}, icon(ICONS.tunnel)),
         el('div', {class: 'grow'}, el('h2', {}, tunnel.title), el('p', {}, tunnel.detail))),
       uptimeStrip(),
-      toggleRow('Forwarding', forwardingSub, !!s.forwarding_enabled, setForwarding,
+      toggleRow(['Forwarding', helpTip('Lets the relay’s public URL reach Home Assistant. With it off, the relay still answers but nothing reaches Home Assistant.')],
+        forwardingSub, !!s.forwarding_enabled, setForwarding,
         state.busy || (!s.connected && !s.forwarding_enabled), self && s.forwarding_enabled ? 'warn' : ''),
       el('div', {class: 'row'},
         el('div', {class: 'grow'}, el('div', {class: 'title'}, 'Public URL'), el('div', {class: 'sub mono'}, s.relay_url || '—')),
@@ -723,7 +761,11 @@
         : `No traffic recorded in the last ${windowName}.`),
         state.history?.available ? el('button', {class: 'btn text', onclick: exportHistory, title: 'Export the last 24 hours as CSV'}, icon(ICONS.download), 'CSV') : null));
 
-    return [hero, renderTimeline(notices), traffic];
+    // Wide screens: the status hero spans the top, with Traffic and the Timeline side by side.
+    // With nothing in the timeline yet (a fresh install), stay single-column so Traffic isn't
+    // left half-width beside an empty slot.
+    const timeline = renderTimeline(notices);
+    return timeline ? cols2(wide(hero), traffic, timeline) : [hero, traffic];
   }
 
   // What happened lately, with anything that needs you right now pinned on top.
@@ -978,13 +1020,15 @@
       body = [shown.length ? shown.map(callerRow) : el('div', {class: 'empty'}, callers.length ? 'No callers match this filter.' : 'No one has called the public URL yet.'),
         rows.length > shown.length ? el('div', {class: 'row'}, el('div', {class: 'grow sub'}, `Showing ${shown.length} of ${rows.length}`),
           el('button', {class: 'btn text', onclick: () => { state.callerShown += 25; render(); }}, 'Show more')) : null,
-        el('div', {class: 'foot'}, m.caller_ip_history_ok === false ? 'History storage is unavailable; addresses are kept in memory only.'
-          : `Kept privately in Home Assistant for ${m.caller_ip_retention_days || 30} days. Tap an address for details.`)];
+        el('div', {class: 'foot'}, m.caller_ip_history_ok === false
+          ? 'Addresses are kept in memory only — history storage is unavailable.'
+          : ['Tap an address for details.', helpTip(`Caller addresses are kept privately in Home Assistant for ${m.caller_ip_retention_days || 30} days.`)])];
     } else if (view === 'requests') {
       body = filteredEvents.length ? filteredEvents.map(eventRow)
         : el('div', {class: 'empty'}, !events.length ? 'No requests yet.' : state.problems ? 'No denied or failed requests among the last 20.' : 'No requests match this filter.');
     } else {
-      body = [refused.map(refusedRow), el('div', {class: 'foot'}, 'WebSockets the relay turned away. If an app’s web UI doesn’t load through the tunnel, its socket shows up here.')];
+      body = [refused.map(refusedRow), el('div', {class: 'foot'}, ['WebSockets the relay turned away.',
+        helpTip('If an app’s web UI doesn’t load through the tunnel, its refused socket shows up here.')])];
     }
 
     return [
@@ -1079,7 +1123,10 @@
 
   // ----- Security -----
   function renderSecurity() {
-    return [renderBlocks(), renderCountryRule(), renderLockdown()];
+    // Wide screens: Blocked addresses and Automatic lockdown share the top row; the taller Country
+    // rule spans the width below (grid-auto-flow:dense pulls Lockdown up beside Blocked). Phones keep
+    // the natural order: blocked, country, lockdown.
+    return cols2(renderBlocks(), wide(renderCountryRule()), renderLockdown());
   }
 
   function renderBlocks() {
@@ -1306,7 +1353,8 @@
     const needsRelay = feature => features.includes(feature) ? null : 'Needs relay 0.5.0 or newer.';
     const callers = state.telemetry?.metrics?.caller_ips || [];
 
-    return [
+    // Wide screens: the four cards fill a two-column grid instead of one tall column.
+    return cols2(
       section('Relay', s.paired ? s.relay_url : 'Not paired', null,
         s.paired ? factRow('Connection', s.relay_latency_ms != null ? `${fmt(s.relay_latency_ms)} ms` : '—',
           `HTTPS certificate: ${certificate[0].charAt(0).toLowerCase()}${certificate[0].slice(1)}`, certificate[1]) : null,
@@ -1339,7 +1387,7 @@
               infoTip('unpair', 'This app and the relay forget each other. Pairing again needs a new setup code and web.config hash.')]),
             el('div', {class: 'sub'}, 'Stops the tunnel.')),
           el('button', {class: 'btn danger', disabled: state.busy, onclick: unpairRelay}, icon(ICONS.delete), 'Unpair')) : null),
-    ];
+    );
   }
 
   const notifyLabel = target => target === 'persistent_notification' ? 'Home Assistant bell' : target.replace(/^notify\./, 'Notify: ');

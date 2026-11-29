@@ -2,7 +2,7 @@
 
 Home Tunnel lets you reach this Home Assistant from anywhere through a relay you host on an IIS web server. This app opens an outgoing, encrypted connection to the relay; the relay sends visitors' requests down it, and the app forwards them to Home Assistant only. Nothing on your router needs to be opened, and Home Assistant's own sign-in, MFA and user permissions apply to every request.
 
-Open the dashboard from **Home Tunnel** in the sidebar, or **Settings → Apps → Home Tunnel → Open web UI**. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**.
+Open the dashboard from **Home Tunnel** in the sidebar, or **Settings → Apps → Home Tunnel → Open web UI**. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**. On a wide screen the Overview, Security and Settings tabs lay their cards out in two columns; a phone keeps a single column. Each page shows only the essentials — a small **?** next to a setting reveals the longer explanation (hover on a computer, tap on a phone).
 
 ## First-time setup
 
