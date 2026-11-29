@@ -4,7 +4,7 @@
 // tab by tab — Overview is live; the others are being moved over.
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
-  dropdown, numberField, textField, ask, helpLabel, toggleGroup,
+  dropdown, numberField, textField, ask, helpLabel, toggleGroup, checkbox, iconButton,
 } from './ha-panel-kit-0.5.3/index.js';
 
 const TABS = [
@@ -53,6 +53,23 @@ const SUPPORT_CSS = `
   .ht-caret { color: var(--secondary-text-color); }
   .ht-morebody { padding: 0 0 10px; }
   .ht-link { color: var(--primary-color); text-decoration: none; }
+  .ht-toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+  .ht-toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .ht-rownowrap { flex-wrap: nowrap; }
+  .ht-side { display: flex; align-items: center; gap: 8px; flex: none; }
+  .ht-path { overflow-wrap: anywhere; }
+  .ht-method { font-family: var(--code-font-family, monospace); font-size: 11px; font-weight: 600; min-width: 48px; text-align: center; }
+  .ht-foot { padding: 12px 0 0; color: var(--secondary-text-color); font-size: 13px; }
+  .ht-clickable { cursor: pointer; }
+  .ht-clickable:hover { background: var(--secondary-background-color); border-radius: 8px; }
+  .ht-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; justify-content: flex-end; z-index: 10; }
+  .ht-slide { background: var(--card-background-color); width: min(460px, 100%); height: 100%; overflow-y: auto; box-shadow: -2px 0 12px rgba(0,0,0,.2); }
+  .ht-slide-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--divider-color); position: sticky; top: 0; background: var(--card-background-color); }
+  .ht-slide-body { padding: 8px 16px 24px; }
+  .ht-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; padding: 12px 0; }
+  .ht-kv .ht-title.bad { color: var(--error-color); }
+  .ht-kv .ht-title.warn { color: var(--warning-color); }
+  .ht-group { padding: 14px 0 4px; font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; color: var(--secondary-text-color); border-top: 1px solid var(--divider-color); margin-top: 8px; }
 `;
 
 const BLOCK_DURATIONS = [
@@ -80,6 +97,45 @@ const NOTIFY_EVENTS = [
   ['certificate', 'Certificate expiring', 'When the relay’s HTTPS certificate has less than 14 days left'],
 ];
 const notifyLabel = (target) => (target === 'persistent_notification' ? 'Home Assistant bell' : target.replace(/^notify\./, 'Notify: '));
+const CALLER_FILTERS = [['all', 'All'], ['authenticated', 'Signed in'], ['unknown', 'Unknown']];
+const isIp = (value) => typeof value === 'string' && value && value !== 'unknown';
+const statusTone = (code) => (code >= 500 ? 'bad' : code >= 400 ? 'warn' : code >= 300 ? 'info' : 'ok');
+function cidrContains(cidr, ip) {
+  if (!isIp(ip) || !cidr) return false;
+  const [net, bits] = cidr.split('/');
+  const parse = (value) => {
+    if (value.includes(':')) {
+      const [head, tail] = value.split('::');
+      const h = head ? head.split(':') : [], t = tail != null ? (tail ? tail.split(':') : []) : [];
+      if (tail == null && h.length !== 8) return null;
+      const groups = tail == null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+      return groups.map((g) => parseInt(g || '0', 16)).flatMap((g) => [g >> 8, g & 255]);
+    }
+    const parts = value.split('.').map(Number);
+    return parts.length === 4 ? parts : null;
+  };
+  const a = parse(net), b = parse(ip.replace(/^::ffff:(?=\d+\.)/i, ''));
+  if (!a || !b || a.length !== b.length) return false;
+  const prefix = bits == null ? a.length * 8 : Number(bits);
+  for (let bit = 0; bit < prefix; bit++) {
+    const mask = 0x80 >> (bit % 8);
+    if ((a[bit >> 3] & mask) !== (b[bit >> 3] & mask)) return false;
+  }
+  return true;
+}
+function downloadCsv(name, header, rows) {
+  const cell = (value) => {
+    let text = value == null ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const text = [header, ...rows].map((row) => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const link = el('a', { href: url, download: `home-tunnel-${name}-${stamp}.csv` });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const nameList = (codes) => {
   const names = codes.map(countryName);
   return names.length <= 1 ? (names[0] || '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -98,6 +154,7 @@ function ago(iso) {
   if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
   return date.toLocaleDateString([], { dateStyle: 'medium' });
 }
+const exact = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }); };
 function duration(seconds) {
   seconds = Math.max(0, Math.round(num(seconds)));
   const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
@@ -125,6 +182,7 @@ class HomeTunnelPanel extends HTMLElement {
       status: null, telemetry: null, blocks: null, error: null, message: null, busy: false,
       blockCidr: '', blockMinutes: '1440', lockdownDraft: null, open: {},
       travelPick: '', travelDays: '7', targets: null, geoSaving: false,
+      query: '', filter: 'all', callerShown: 25, view: 'callers', problems: false, caller: null,
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -209,6 +267,11 @@ class HomeTunnelPanel extends HTMLElement {
   _render() {
     if (!this._ready) return;
     const st = this._state;
+    // Preserve focus + caret across the full re-render (e.g. the Activity search box).
+    const active = this.shadowRoot.activeElement;
+    const focusKey = active?.closest?.('[data-focus]')?.getAttribute('data-focus');
+    let caret = null;
+    try { caret = active?.selectionStart; } catch (err) { /* not a text input */ }
     const body = [];
 
     if (st.message) {
@@ -223,6 +286,8 @@ class HomeTunnelPanel extends HTMLElement {
       body.push(...this._security());
     } else if (st.tab === 'settings') {
       body.push(...this._settings());
+    } else if (st.tab === 'activity') {
+      body.push(...this._activity());
     } else {
       body.push(card({ title: TABS.find(([id]) => id === st.tab)[1] },
         el('div', { class: 'ht-muted' }, 'This section is being moved to the new panel.')));
@@ -238,7 +303,12 @@ class HomeTunnelPanel extends HTMLElement {
       { title: 'Home Tunnel', hass: this._hass, narrow: this._narrow, tabs: tabRow },
       el('div', { class: 'ht-wrap' }, ...body),
     );
-    this.shadowRoot.replaceChildren(root);
+    const overlay = st.caller && st.status?.paired ? this._callerPanel() : null;
+    this.shadowRoot.replaceChildren(...[root, overlay].filter(Boolean));
+    if (focusKey) {
+      const input = this.shadowRoot.querySelector(`[data-focus="${focusKey}"]`)?.querySelector('input, textarea, ha-input, ha-textfield');
+      if (input) { input.focus?.(); try { if (caret != null) input.setSelectionRange?.(caret, caret); } catch (err) { /* ignore */ } }
+    }
   }
 
   // ----- Overview -----
@@ -697,6 +767,167 @@ class HomeTunnelPanel extends HTMLElement {
   async _clearHistory() {
     if (!await this._ask('All stored caller addresses are removed. This can’t be undone.', { title: 'Clear caller history?', confirm: 'Clear' })) return;
     await this._act(async () => { await this._api('POST', 'caller-ips/clear'); await this._refresh(); }, 'Caller history cleared.');
+  }
+
+  // ----- Activity -----
+  _blockedRow(ip) { return (this._state.blocks?.blocks || []).find((row) => cidrContains(row.cidr, ip)); }
+
+  _activity() {
+    const m = this._state.telemetry?.available ? this._state.telemetry.metrics : null;
+    if (!m) return [card({ title: 'Activity' }, el('div', { class: 'ht-muted' }, 'Telemetry appears once the connector is connected.'))];
+    const callers = Array.isArray(m.caller_ips) ? m.caller_ips : [];
+    const events = Array.isArray(m.recent_requests) ? m.recent_requests.slice().reverse() : [];
+    const refused = this._state.status.relay_refused || [];
+    const denials = Array.isArray(m.country_denials) ? m.country_denials.slice().reverse() : [];
+    const suspects = new Map((m.lockdown_candidates || []).map((r) => [r.ip, r]));
+    const statusByIp = new Map(callers.map((r) => [r.ip, r.status]));
+    const q = this._state.query.trim().toLowerCase();
+    const rows = callers.filter((row) => (this._state.filter === 'all' || row.status === this._state.filter)
+      && (!q || row.ip.toLowerCase().includes(q) || (row.devices || []).some((d) => d.toLowerCase().includes(q))));
+    const shown = rows.slice(0, this._state.callerShown);
+    const filteredEvents = events.filter((e) => {
+      const ip = typeof e.ip === 'string' ? e.ip : '';
+      if (this._state.problems && num(e.status) < 400) return false;
+      return (!q || ip.toLowerCase().includes(q) || String(e.route || '').toLowerCase().includes(q))
+        && (this._state.filter === 'all' || (statusByIp.get(ip) || 'unknown') === this._state.filter);
+    });
+    const filtered = q || this._state.filter !== 'all';
+    const VIEWS = [
+      ['callers', `Callers ${filtered ? `${rows.length}/` : ''}${callers.length}`],
+      ['requests', `Requests ${filtered || this._state.problems ? `${filteredEvents.length}/` : ''}${events.length}`],
+      ...((refused.length || denials.length) ? [['blocked', `Blocked ${refused.length + denials.length}`]] : []),
+    ];
+    const view = VIEWS.some(([id]) => id === this._state.view) ? this._state.view : 'callers';
+    const csv = view === 'callers' && callers.length ? () => this._exportCallers(m)
+      : view === 'requests' && events.length ? () => this._exportRequests(m) : null;
+
+    let body;
+    if (view === 'callers') {
+      body = [shown.length ? shown.map((r) => this._callerRow(r, suspects)) : el('div', { class: 'ht-muted' }, callers.length ? 'No callers match this filter.' : 'No one has called the public URL yet.'),
+        rows.length > shown.length ? el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow ht-sub' }, `Showing ${shown.length} of ${rows.length}`),
+          button('Show more', { appearance: 'plain', onClick: () => { this._state.callerShown += 25; this._render(); } })) : null,
+        el('div', { class: 'ht-foot' }, helpLabel('Tap an address for details.', `Caller addresses are kept privately in Home Assistant for ${m.caller_ip_retention_days || 30} days.`))];
+    } else if (view === 'requests') {
+      body = filteredEvents.length ? filteredEvents.map((e) => this._requestRow(e))
+        : el('div', { class: 'ht-muted' }, !events.length ? 'No requests yet.' : this._state.problems ? 'No denied or failed requests among the last 20.' : 'No requests match this filter.');
+    } else {
+      body = [...denials.map((r) => this._denialRow(r)), ...refused.map((r) => this._refusedRow(r)),
+        (denials.length || refused.length) ? null : el('div', { class: 'ht-muted' }, 'Nothing has been blocked.')];
+    }
+
+    return [
+      el('div', { class: 'ht-toolbar' },
+        el('div', { class: 'ht-toolbar-row' },
+          el('div', { class: 'ht-grow', 'data-focus': 'search' }, textField({ type: 'search', value: this._state.query,
+            placeholder: 'Filter by address, device or path',
+            onInput: (v) => { this._state.query = v; this._state.callerShown = 25; this._render(); } }))),
+        el('div', { class: 'ht-toolbar-row' }, toggleGroup({ options: CALLER_FILTERS.map(([value, label]) => ({ value, label })),
+          value: this._state.filter, onChange: (v) => { this._state.filter = v; this._state.callerShown = 25; this._render(); }, label: 'Caller filter' }))),
+      card({},
+        el('div', { class: 'ht-row', style: 'gap:12px' },
+          el('div', { class: 'ht-grow' }, toggleGroup({ options: VIEWS.map(([value, label]) => ({ value, label })),
+            value: view, onChange: (v) => { this._state.view = v; this._render(); }, label: 'Show' })),
+          view === 'requests' ? checkbox({ checked: this._state.problems, text: 'Problems only', onChange: (v) => { this._state.problems = v; this._render(); } }) : null,
+          csv ? button('CSV', { appearance: 'plain', onClick: csv }) : null),
+        ...(Array.isArray(body) ? body.filter(Boolean) : [body])),
+    ];
+  }
+
+  _callerRow(row, suspects) {
+    const block = this._blockedRow(row.ip);
+    const suspect = suspects.get(row.ip);
+    const stop = (e) => e.stopPropagation();
+    const status = block ? this._chip(block.cidr === row.ip ? 'Blocked' : `Blocked by ${block.cidr}`, 'bad')
+      : suspect ? this._chip([suspect.denied_10m ? `${suspect.denied_10m} denied` : null, suspect.logins_10m ? plural(suspect.logins_10m, 'login') : null].filter(Boolean).join(' · '), 'warn')
+      : row.status === 'authenticated' ? this._chip('Signed in', 'ok')
+      : this._chip('Not signed in', '');
+    return el('div', { class: 'ht-row ht-rownowrap ht-clickable', tabindex: '0', role: 'button', 'aria-label': `Details for ${row.ip}`,
+      onClick: () => this._openCaller(row.ip),
+      onKeydown: (e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this._openCaller(row.ip)) },
+      el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-mono' }, row.ip),
+        el('div', { class: 'ht-sub' }, [(row.devices || []).join(', '), plural(num(row.requests), 'request'), `last seen ${ago(row.last_seen)}`].filter(Boolean).join(' · '))),
+      el('div', { class: 'ht-side' }, status,
+        block
+          ? button('Unblock', { appearance: 'plain', disabled: this._state.busy, onClick: (e) => { stop(e); this._unblock(block.cidr); } })
+          : button('Block', { appearance: 'plain', variant: 'danger', disabled: this._state.busy, onClick: (e) => { stop(e); this._blockAddress(row.ip, Number(this._state.blockMinutes) || null); } })));
+  }
+
+  _requestRow(event, showIp = true) {
+    return el('div', { class: 'ht-row' },
+      el('span', { class: 'ht-method' }, event.method || '—'),
+      el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-mono ht-path' }, event.route || '/'),
+        el('div', { class: 'ht-sub' }, [showIp ? (isIp(event.ip) ? event.ip : 'IP unavailable') : null,
+          event.duration_ms != null ? `${fmt(event.duration_ms)} ms` : null,
+          event.observed_at ? ago(event.observed_at) : null].filter(Boolean).join(' · '))),
+      this._chip(String(event.status ?? '—'), statusTone(num(event.status))));
+  }
+
+  _denialRow(row) {
+    return el('div', { class: 'ht-row' },
+      el('div', { class: 'ht-grow' }, el('div', { class: 'ht-mono ht-path' }, row.route || '/'),
+        el('div', { class: 'ht-sub' }, [isIp(row.ip) ? row.ip : 'IP unavailable', ago(row.at)].filter(Boolean).join(' · '))),
+      this._chip(`Country rule · ${row.country}`, 'bad'));
+  }
+
+  _refusedRow(row) {
+    const reason = row.reason === 'origin' ? 'From another website' : 'Path not allowed';
+    return el('div', { class: 'ht-row' },
+      el('div', { class: 'ht-grow' }, el('div', { class: 'ht-mono ht-path' }, row.route),
+        el('div', { class: 'ht-sub' }, [isIp(row.ip) ? row.ip : 'IP unavailable', ago(row.at)].filter(Boolean).join(' · '))),
+      this._chip(reason, 'warn'));
+  }
+
+  _openCaller(ip) { this._state.caller = ip; this._render(); }
+  _closeCaller() { this._state.caller = null; this._render(); }
+
+  _callerPanel() {
+    const m = this._state.telemetry?.available ? this._state.telemetry.metrics : null;
+    const ip = this._state.caller;
+    const row = (m?.caller_ips || []).find((r) => r.ip === ip);
+    if (!row) { this._state.caller = null; return null; }
+    const block = this._blockedRow(ip);
+    const suspect = (m.lockdown_candidates || []).find((r) => r.ip === ip);
+    const requests = (m.recent_requests || []).filter((e) => e.ip === ip).slice().reverse();
+    const signedIn = row.status === 'authenticated';
+    const kv = (label, value, tone) => (value ? el('div', {}, el('div', { class: 'ht-sub', style: 'margin:0' }, label),
+      el('div', { class: `ht-title ${tone || ''}` }, value)) : null);
+    return el('div', { class: 'ht-overlay', onClick: (e) => { if (e.target === e.currentTarget) this._closeCaller(); } },
+      el('aside', { class: 'ht-slide', role: 'dialog', 'aria-modal': 'true' },
+        el('div', { class: 'ht-slide-head' },
+          el('div', { class: 'ht-grow ht-mono' }, ip),
+          iconButton({ path: 'M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z', label: 'Close', onClick: () => this._closeCaller() })),
+        el('div', { class: 'ht-slide-body' },
+          el('div', { class: 'ht-kv' },
+            kv('Status', block ? 'Blocked' : signedIn ? 'Signed in to Home Assistant' : 'Never signed in', block ? 'bad' : signedIn ? '' : 'warn'),
+            kv('Requests', fmt(row.requests)),
+            kv('Last sign-in', signedIn ? exact(row.authenticated_at) : null),
+            kv('First seen', row.first_seen ? exact(row.first_seen) : null),
+            kv('Last seen', row.last_seen ? exact(row.last_seen) : null),
+            suspect ? kv('Last 10 minutes', [suspect.denied_10m ? `${suspect.denied_10m} denied` : null, suspect.logins_10m ? plural(suspect.logins_10m, 'login attempt') : null].filter(Boolean).join(', '), 'warn') : null),
+          (row.devices || []).length ? el('div', {}, el('div', { class: 'ht-sub' }, 'Devices'),
+            el('div', { class: 'ht-chips' }, ...row.devices.map((d) => this._chip(d, 'info')))) : null,
+          block
+            ? el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title bad' }, block.cidr === ip ? 'Blocked' : `Blocked by the range ${block.cidr}`),
+                el('div', { class: 'ht-sub' }, [block.reason, until(block.until)].filter(Boolean).join(' · '))),
+              button(block.cidr === ip ? 'Unblock' : 'Unblock range', { disabled: this._state.busy, onClick: () => this._unblock(block.cidr) }))
+            : el('div', { class: 'ht-row' }, el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Block this address'),
+                el('div', { class: 'ht-sub' }, 'The relay turns it away before it reaches Home Assistant.')),
+              dropdown({ options: BLOCK_DURATIONS.map(([value, label]) => ({ value, label })), value: this._state.blockMinutes, label: 'Block for', onChange: (v) => { this._state.blockMinutes = v; } }),
+              button('Block', { variant: 'danger', disabled: this._state.busy, onClick: () => this._blockAddress(ip, Number(this._state.blockMinutes) || null) })),
+          el('div', { class: 'ht-group' }, requests.length ? `Recent requests · ${requests.length}` : 'Recent requests'),
+          requests.length ? requests.map((e) => this._requestRow(e, false)) : el('div', { class: 'ht-muted' }, 'None of the last 20 requests came from this address.'))));
+  }
+
+  _exportCallers(m) {
+    downloadCsv('callers', ['ip', 'status', 'requests', 'first_seen', 'last_seen', 'signed_in_at', 'devices'],
+      (m.caller_ips || []).map((r) => [r.ip, r.status, r.requests, r.first_seen, r.last_seen, r.authenticated_at, (r.devices || []).join('; ')]));
+  }
+
+  _exportRequests(m) {
+    downloadCsv('requests', ['time', 'ip', 'method', 'path', 'status', 'duration_ms'],
+      (m.recent_requests || []).slice().reverse().map((e) => [e.observed_at, e.ip, e.method, e.route, e.status, e.duration_ms]));
   }
 }
 
