@@ -2,7 +2,7 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
-## Unreleased
+## 0.7.19
 
 - The setup page now uses ha-panel-kit 0.4.1 (MIT), bundled inline in the page, so it still needs no extra files and keeps its strict Content-Security-Policy.
   - No browser pop-ups or native controls: the browser's confirm dialogs are Home Assistant-style dialogs that list what will happen; dropdowns, the lockdown number boxes and the switches are the kit's Home Assistant-style controls.
