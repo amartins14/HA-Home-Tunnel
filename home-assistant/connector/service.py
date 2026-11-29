@@ -36,6 +36,7 @@ UPTIME = STATE / "uptime.json"
 RELAY_HEALTH = STATE / "relay-health.json"
 COUNTRY_DB_FILE = STATE / "dbip-country-lite.csv.gz"
 COUNTRY_DB_META = STATE / "country-db.json"
+COUNTRY_POLICY = STATE / "country-policy.json"
 STATUS = STATE / "status.json"
 SETTINGS = STATE / "settings.json"
 METRICS_TOKEN = Path("/secrets/metrics-token.txt")
@@ -69,7 +70,6 @@ EVENT_LIMIT = 100
 EVENT_KINDS = ("offline", "online", "signin", "attention", "blocked", "unblocked", "relay_update", "certificate",
                "forwarding", "rule", "travel")
 UPTIME_MINUTES = 24 * 60
-COUNTRY_REASON = re.compile(r"\ACountry: (?:[^()]*\(([A-Z]{2})\)|([A-Z]{2})) is ")
 GEOLOCATION_CACHE_TTL = 24 * 60 * 60
 GEOLOCATION_CACHE_LIMIT = 512
 GEOLOCATION_LOOKUP_LIMIT = 200
@@ -424,6 +424,7 @@ def sanitize_telemetry(data):
         "caller_ips", "caller_ip_retention_days", "caller_ip_history_ok",
         "unique_ips_15m", "authenticated_connections", "queued_http",
         "lockdown_candidates", "recent_request_count",
+        "country_denials", "country_denial_counts", "country_denied_total",
     }
     safe = {key: value for key, value in data.items() if key in fields}
     events = safe.get("recent_requests")
@@ -431,6 +432,12 @@ def sanitize_telemetry(data):
         safe["recent_requests"] = [
             {key: event[key] for key in ("ip", "method", "route", "status", "duration_ms", "request_bytes", "response_bytes", "observed_at") if key in event}
             for event in events if isinstance(event, dict)
+        ]
+    denials = safe.get("country_denials")
+    if isinstance(denials, list):
+        safe["country_denials"] = [
+            {key: row[key] for key in ("ip", "country", "route", "at") if key in row}
+            for row in denials if isinstance(row, dict)
         ]
     return safe
 
@@ -565,6 +572,14 @@ def app_settings():
             "lockdown": lockdown, "notifications": notifications, "countries": countries, "travel": travel}
 
 
+def write_country_policy(settings=None):
+    """Publish the active country rule to the file the connector reads and enforces per request.
+    Only the rule and its travel exceptions are shared; nothing else about the install."""
+    settings = app_settings() if settings is None else settings
+    save_json(COUNTRY_POLICY, {"mode": settings["countries"]["mode"], "codes": settings["countries"]["codes"],
+                               "travel": [{"code": item["code"], "until": item["until"]} for item in settings["travel"]]})
+
+
 async def update_settings(request):
     data = await request.json()
     simple = {"geolocation_enabled", "lockdown", "notifications", "countries", "travel"}
@@ -587,12 +602,11 @@ async def update_settings(request):
         if "travel" in changes:
             await travel_changed(before["travel"], changes["travel"])
         saved = app_settings()
-        lifted = 0
+        # Country rules are enforced per request by the connector, not as per-address blocks, so a
+        # rule change takes effect at once; just republish the policy file the connector reads.
         if "countries" in changes or "travel" in changes:
-            lifted = await lift_country_blocks(saved["countries"], saved["travel"],
-                                               "Travel mode lets these countries through." if "travel" in changes and "countries" not in changes
-                                               else "The country rule no longer blocks these countries.")
-        return web.json_response({**saved, "lifted": lifted}, headers={"Cache-Control": "no-store"})
+            write_country_policy(saved)
+        return web.json_response({**saved, "lifted": 0}, headers={"Cache-Control": "no-store"})
     if not isinstance(data, dict) or set(data) != {"homeassistant_url"}:
         raise web.HTTPBadRequest(text="Set a supported Home Tunnel setting")
     try:
@@ -790,39 +804,6 @@ def describe_country_rule(policy):
         return "Off: nothing is blocked by country."
     codes = ", ".join(policy["codes"])
     return f"Blocking {codes}." if policy["mode"] == "block" else f"Allowing only {codes}."
-
-
-def block_country(row):
-    """The country a country-rule block was made for, from its reason."""
-    match = COUNTRY_REASON.match(row.get("reason") or "") if row.get("source") == "country" else None
-    return (match.group(1) or match.group(2)) if match else None
-
-
-def apply_country_rules(found, rows, policy, now=None, travel=()):
-    """Block addresses seen from a blocked (or not allowed) country, signed in or not. Returns new blocks.
-    Countries in travel mode are allowed until their time runs out."""
-    now = time.time() if now is None else now
-    if policy["mode"] == "off":
-        return []
-    codes = set(policy["codes"])
-    visiting = {item["code"] for item in travel if item["until"] > now}
-    added = []
-    for ip, (label, code) in found.items():
-        if not code or code in visiting or blocked(rows, ip) or len(rows) >= BLOCK_LIMIT:
-            continue
-        listed = code in codes
-        if listed if policy["mode"] == "block" else not listed:
-            try:
-                cidr = normalize_cidr(ip)
-            except ValueError:
-                continue
-            place = f"{label.rsplit(', ', 1)[-1]} ({code})" if label else code
-            reason = f"Country: {place} is {'blocked' if policy['mode'] == 'block' else 'not on the allowed list'}"
-            row = {"cidr": cidr, "until": now + policy["minutes"] * 60 if policy["minutes"] else None,
-                   "reason": reason, "source": "country", "created": now}
-            rows.insert(0, row)
-            added.append(row)
-    return added
 
 
 async def generate_claim_code(request):
@@ -1266,8 +1247,12 @@ def read_blocks(now=None):
         until = row.get("until")
         if until is not None and (type(until) not in (int, float) or until <= now):
             continue
+        # Country rules are enforced per request now, not as per-address blocks: drop any old
+        # country entries so they leave "Blocked addresses" and stop being pushed to the relay.
+        if row.get("source") == "country":
+            continue
         rows.append({"cidr": cidr, "until": until, "reason": str(row.get("reason") or "")[:120],
-                     "source": row.get("source") if row.get("source") in ("auto", "country") else "manual",
+                     "source": "auto" if row.get("source") == "auto" else "manual",
                      "created": row.get("created") if type(row.get("created")) in (int, float) else now})
     return rows[:BLOCK_LIMIT]
 
@@ -1426,29 +1411,6 @@ async def travel_changed(before, after):
             log_event("travel", f"Travel mode: {code} allowed", f"Callers from {code} aren't blocked by the country rule for {days_left(until)}.")
     for code in old.keys() - new.keys():
         log_event("travel", f"Travel mode for {code} turned off", "The country rule applies again.")
-
-
-def country_blocked(policy, code, travel=(), now=None):
-    """Whether the country rule (with travel mode) blocks callers from this country now."""
-    now = time.time() if now is None else now
-    if not code or policy["mode"] == "off" or any(item["code"] == code and item["until"] > now for item in travel):
-        return False
-    listed = code in policy["codes"]
-    return listed if policy["mode"] == "block" else not listed
-
-
-async def lift_country_blocks(policy, travel, why):
-    """Drop blocks made by the country rule for countries it no longer blocks, so changing the rule takes effect at once."""
-    rows = read_blocks()
-    remaining = [row for row in rows if not (block_country(row) and not country_blocked(policy, block_country(row), travel))]
-    lifted = len(rows) - len(remaining)
-    if not lifted:
-        return 0
-    save_blocks(remaining)
-    log_event("unblocked", f"Lifted {lifted} country block{'s' if lifted != 1 else ''}", why)
-    if read_json(CONNECTION) and TOKEN.exists():
-        await push_blocks(remaining)
-    return lifted
 
 
 def expire_travel(now=None):
@@ -1618,6 +1580,7 @@ async def refresh_refused():
 
 async def watcher():
     await asyncio.sleep(10)
+    write_country_policy()  # make sure the connector has the current rule after a restart
     while True:
         try:
             now = time.time()
@@ -1628,18 +1591,9 @@ async def watcher():
             changed = isinstance(stored, list) and len(stored) != len(rows)  # expired entries dropped
             metrics = await fetch_metrics()
             settings = app_settings()
+            # Only automatic lockdown adds per-address blocks now. Country rules are enforced per
+            # request inside the connector, from the policy file written by write_country_policy.
             added = apply_lockdown(metrics, rows, settings["lockdown"], now)
-            # Country rules use the offline database; without it they fall back to ipapi.co lookups.
-            if metrics and settings["countries"]["mode"] != "off" and (COUNTRY_DB is not None or settings["geolocation_enabled"]):
-                # A country rule is the owner's explicit choice: it applies to signed-in addresses too.
-                recent = [event.get("ip") for event in reversed(metrics.get("recent_requests") or []) if isinstance(event, dict)]
-                callers = [row.get("ip") for row in metrics.get("caller_ips") or [] if isinstance(row, dict)]
-                fresh = [ip for ip in dict.fromkeys(recent + callers) if isinstance(ip, str) and not blocked(rows, ip)]
-                if COUNTRY_DB is not None:
-                    found = {ip: ("", code) for ip in fresh if (code := local_country(ip))}
-                else:
-                    found = await lookup_locations(fresh[:100])
-                added += apply_country_rules(found, rows, settings["countries"], now, settings["travel"])
             if added or changed:
                 save_blocks(rows)
             paired = bool(read_json(CONNECTION) and TOKEN.exists())

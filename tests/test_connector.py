@@ -372,6 +372,31 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
         await connector.Connector(FakeTunnel(), Local()).websocket({"id": RID, "path": "/api/websocket", "headers": {}, "client_ip": "198.51.100.4"})
         self.assertEqual(seen, [{"X-Forwarded-For": "198.51.100.4"}])
 
+    async def test_country_rule_denies_the_request_before_home_assistant(self):
+        class FakeDB:
+            def country(self, ip):
+                return "RU" if ip == "203.0.113.7" else "PT"
+        self.enterContext(patch.object(connector.GUARD, "policy", {"mode": "block", "codes": ["RU"], "travel": []}))
+        self.enterContext(patch.object(connector.GUARD, "db", FakeDB()))
+        # Blocked country: a 403 goes back at once and nothing reaches Home Assistant or spawns a job.
+        tunnel, local = FakeTunnel(), FakeLocal(Response())
+        relay = connector.Connector(tunnel, local)
+        before = len(connector.METRICS.country_denials)
+        await relay.dispatch(json.dumps(request(client_ip="203.0.113.7")))
+        self.assertEqual(tunnel.sent, [{"type": "http_response", "id": RID, "status": 403, "headers": {}, "body": ""}])
+        self.assertEqual(local.calls, [])
+        self.assertFalse(relay.jobs)
+        self.assertEqual(len(connector.METRICS.country_denials), before + 1)
+        self.assertEqual(connector.METRICS.country_denials[-1]["country"], "RU")
+        # Allowed country: not denied — it is forwarded (a job is spawned), so no 403 is sent.
+        tunnel2 = FakeTunnel()
+        relay2 = connector.Connector(tunnel2, FakeLocal(Response()))
+        await relay2.dispatch(json.dumps(request(client_ip="198.51.100.2")))
+        self.assertEqual(tunnel2.sent, [])
+        self.assertEqual(len(relay2.jobs), 1)
+        for _, task in list(relay2.jobs.values()):
+            task.cancel()
+
     async def test_option_reaches_the_isolated_connector(self):
         # In the app the connector can't read /data/options.json, so OPTIONS lacks the option; the
         # service reads it and passes HOME_TUNNEL_FORWARD_CLIENT_IP when it starts the connector.

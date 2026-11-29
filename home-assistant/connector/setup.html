@@ -1035,11 +1035,17 @@
       el('div', {class: 'grow'}, el('div', {class: 'title mono path'}, row.route),
         el('div', {class: 'sub'}, [isIp(row.ip) ? row.ip : 'IP unavailable', state.locations[row.ip], ago(row.at)].filter(Boolean).join(' · '))),
       chip(reason(row.reason)[0], 'warn', reason(row.reason)[1]));
+    // Requests the connector turned away because the country rule denies their country.
+    const denials = Array.isArray(m.country_denials) ? m.country_denials.slice().reverse() : [];
+    const denialRow = row => el('div', {class: 'row dense'},
+      el('div', {class: 'grow'}, el('div', {class: 'title mono path'}, row.route || '/'),
+        el('div', {class: 'sub'}, [isIp(row.ip) ? row.ip : 'IP unavailable', state.locations[row.ip], ago(row.at)].filter(Boolean).join(' · '))),
+      chip(`Country rule · ${row.country}`, 'bad', `Blocked: country rule, ${row.country}`));
 
     const filtered = query || state.filter !== 'all' || state.country;
     const VIEWS = [['callers', `Callers ${filtered ? `${rows.length}/` : ''}${callers.length}`],
       ['requests', `Requests ${filtered || state.problems ? `${filteredEvents.length}/` : ''}${events.length}`],
-      ...(refused.length ? [['refused', `Refused ${refused.length}`]] : [])];
+      ...(refused.length || denials.length ? [['refused', `Blocked ${refused.length + denials.length}`]] : [])];
     const view = VIEWS.some(([id]) => id === state.view) ? state.view : 'callers';
     const csv = view === 'callers' && callers.length ? () => exportCallers(m) : view === 'requests' && events.length ? () => exportRequests(m) : null;
 
@@ -1055,8 +1061,10 @@
       body = filteredEvents.length ? filteredEvents.map(eventRow)
         : el('div', {class: 'empty'}, !events.length ? 'No requests yet.' : state.problems ? 'No denied or failed requests among the last 20.' : 'No requests match this filter.');
     } else {
-      body = [refused.map(refusedRow), el('div', {class: 'foot'}, helpLabel('WebSockets the relay turned away.',
-        'If an app’s web UI doesn’t load through the tunnel, its refused socket shows up here.'))];
+      body = [denials.map(denialRow), refused.map(refusedRow),
+        (denials.length || refused.length) ? null : el('div', {class: 'empty'}, 'Nothing has been blocked.'),
+        el('div', {class: 'foot'}, helpLabel('Requests the tunnel turned away.',
+          'Country-rule denials (by GeoIP) and WebSockets the relay refused — e.g. an app web UI that doesn’t load through the tunnel.'))];
     }
 
     return [
@@ -1151,22 +1159,20 @@
 
   // ----- Security -----
   function renderSecurity() {
-    // Wide screens: Blocked addresses and Automatic lockdown share the top row; the taller Country
-    // rule spans the width below (grid-auto-flow:dense pulls Lockdown up beside Blocked). Phones keep
-    // the natural order: blocked, country, lockdown.
-    return cols2(renderBlocks(), wide(renderCountryRule()), renderLockdown());
+    // Wide screens: your manual Blocked list and Automatic lockdown share the top row; the automatic
+    // block list (when any) and the taller Country rule span the width below.
+    return cols2(renderBlocks(), renderLockdown(), wide(renderAutomatic()), wide(renderCountryRule()));
   }
 
   function renderBlocks() {
     const b = state.blocks;
-    const rows = b?.blocks || [];
+    const rows = (b?.blocks || []).filter(row => row.source === 'manual');
     const sync = b?.sync || {};
     const syncText = !state.status?.paired ? 'Enforced by the relay once Home Tunnel is paired.'
       : sync.ok === true ? `The relay turns these away before they reach Home Assistant. Checked ${sync.at ? ago(new Date(sync.at * 1000).toISOString()) : 'recently'}.`
       : sync.error === 'relay_too_old' ? 'The relay is too old to enforce blocks. Update it to 0.5.0 or newer.'
       : sync.ok === false ? 'Couldn’t update the relay’s block list. Retrying.'
       : 'Sending the list to the relay…';
-    const source = row => row.source === 'auto' ? 'Automatic' : row.source === 'country' ? 'Country' : 'Manual';
     const form = el('form', {class: 'inline-form', onsubmit: e => { e.preventDefault(); blockAddress(state.blockCidr.trim(), false, Number(state.blockMinutes) || null); }},
       el('input', {type: 'text', id: 'block-cidr', 'aria-label': 'Address or range to block', placeholder: 'Block an address or range, e.g. 203.0.113.0/24',
         value: state.blockCidr, autocomplete: 'off', spellcheck: 'false', oninput: e => { state.blockCidr = e.target.value; }}),
@@ -1178,10 +1184,23 @@
         el('p', {class: sync.ok === false && rows.length ? 'warn' : ''}, syncText))),
       rows.length ? rows.map(row => el('div', {class: 'row'},
         el('div', {class: 'grow'}, el('div', {class: 'title mono'}, row.cidr),
-          el('div', {class: 'sub', title: `Added ${exact(new Date(row.created * 1000).toISOString())}`}, [source(row), row.reason, until(row.until)].filter(Boolean).join(' · '))),
+          el('div', {class: 'sub', title: `Added ${exact(new Date(row.created * 1000).toISOString())}`}, [row.reason, until(row.until)].filter(Boolean).join(' · '))),
         el('button', {class: 'btn text', disabled: state.busy, onclick: () => unblock(row.cidr)}, 'Unblock')))
-        : el('div', {class: 'empty'}, 'Nothing is blocked.'),
+        : el('div', {class: 'empty'}, 'You haven’t blocked any addresses.'),
       form);
+  }
+
+  // Addresses automatic lockdown blocked — a separate list from your own manual blocks.
+  function renderAutomatic() {
+    const rows = (state.blocks?.blocks || []).filter(row => row.source === 'auto');
+    if (!rows.length) return null;
+    return el('section', {class: 'card'},
+      el('div', {class: 'head'}, el('div', {class: 'grow'}, el('h2', {}, helpLabel(`Automatically blocked · ${rows.length}`,
+        'Automatic lockdown blocked these for a burst of denied requests or login attempts. Each clears when its time runs out; unblock one early here.')))),
+      rows.map(row => el('div', {class: 'row'},
+        el('div', {class: 'grow'}, el('div', {class: 'title mono'}, row.cidr),
+          el('div', {class: 'sub', title: `Added ${exact(new Date(row.created * 1000).toISOString())}`}, [row.reason, until(row.until)].filter(Boolean).join(' · '))),
+        el('button', {class: 'btn text', disabled: state.busy, onclick: () => unblock(row.cidr)}, 'Unblock'))));
   }
 
   async function blockAddress(cidr, signedIn = false, minutes = 1440) {
@@ -1215,13 +1234,6 @@
     const names = codes.map(countryName);
     return names.length <= 1 ? (names[0] || '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   };
-  // Callers from the last 30 days that a rule would block.
-  function ruleImpact(policy) {
-    const callers = state.telemetry?.metrics?.caller_ips || [];
-    const hit = callers.filter(row => ruleBlocks(policy, state.countries[row.ip]));
-    return {callers: hit.length, signedIn: hit.filter(row => row.status === 'authenticated').length,
-      countries: [...new Set(hit.map(row => state.countries[row.ip]))]};
-  }
 
   function renderCountryRule() {
     const s = state.status;
@@ -1251,7 +1263,7 @@
         : mode === 'block' && c.mode === 'allow' && c.codes.length
           ? `Block ${nameList(c.codes)}? They stop being the allowed countries and become the blocked ones; every other country gets through.`
           : null;
-      saveCountries({...c, mode}, mode === 'off' ? 'Country rule is off. Its blocks were lifted.' : 'Country rule saved.', lead);
+      saveCountries({...c, mode}, mode === 'off' ? 'Country rule is off.' : 'Country rule saved.', lead);
     };
     const available = COUNTRY_CODES.filter(code => !c.codes.includes(code))
       .map(code => [code, countryName(code)]).sort((x, y) => x[1].localeCompare(y[1]));
@@ -1259,16 +1271,17 @@
     const selfRisk = ruleBlocks(c, myCountry);
     const m = state.telemetry?.available ? state.telemetry.metrics : null;
     const seen = countryGroups(Array.isArray(m?.caller_ips) ? m.caller_ips : []).filter(g => !c.codes.includes(g.code)).slice(0, 8);
-    const impact = ruleImpact(c);
+    const counts = m?.country_denial_counts || {};
+    const totalDenied = num(m?.country_denied_total);
     const summary = c.mode === 'off' ? 'Off. Nothing is blocked by country.'
       : !c.codes.length ? 'Add the countries to block.'
       : c.mode === 'block' ? `Blocking ${nameList(c.codes)}. Every other country gets through.`
       : `Only ${nameList(c.codes)} ${c.codes.length === 1 ? 'gets' : 'get'} through. Every other country is blocked.`;
-    const effectText = c.mode === 'off' ? null : impact.callers
-      ? `${plural(impact.callers, 'caller')} seen in the last 30 days ${impact.callers === 1 ? 'is' : 'are'} blocked by this rule${impact.signedIn ? `, including ${impact.signedIn} that signed in to Home Assistant` : ''}.`
-      : 'No caller seen in the last 30 days is blocked by this rule.';
+    const effectText = c.mode === 'off' ? null
+      : totalDenied ? `${fmt(totalDenied)} ${totalDenied === 1 ? 'request' : 'requests'} blocked by this rule since the app started.`
+      : 'No requests have been blocked by this rule yet.';
     const listLabel = c.mode === 'allow' ? 'Allowed countries' : c.mode === 'block' ? 'Blocked countries' : 'Saved countries, not applied while the rule is off';
-    return section('Country rule', summary,
+    return section(helpLabel('Country rule', 'Checks each request’s country as it arrives and denies it right away. It never adds per-address blocks, and uses the offline country database.'), summary,
       segmented(COUNTRY_MODES, c.mode, switchMode, 'Country rule'),
       selfRisk ? el('div', {class: 'pad'}, el('div', {class: 'notice', role: 'alert', style: 'margin:0'},
         el('div', {class: 'grow'}, el('div', {class: 'title'}, 'This rule blocks you'),
@@ -1277,24 +1290,19 @@
         el('div', {class: 'grow'}, el('div', {class: 'sub', style: 'margin:0 0 6px'}, listLabel),
           el('div', {class: 'chips'},
             c.codes.map(code => el('span', {class: `chip ${allow ? 'ok' : c.mode === 'block' ? 'bad' : ''}`}, countryTag(code), countryName(code),
+              (!allow && counts[code]) ? el('span', {class: 'count', title: `${fmt(counts[code])} blocked`}, fmt(counts[code])) : null,
               el('button', {class: 'chip-x', type: 'button', 'aria-label': `Remove ${countryName(code)}`, title: 'Remove', disabled: state.busy,
                 onclick: () => remove(code)}, '×'))),
             el('select', {id: 'country-pick', class: 'chip-select', 'aria-label': allow ? 'Allow a country' : 'Block a country', disabled: state.busy, onchange: e => add(e.target.value)},
               el('option', {value: '', selected: true}, allow ? '+ Allow a country' : c.mode === 'block' ? '+ Block a country' : '+ Add a country'),
               available.map(([code, name]) => el('option', {value: code}, `${name} (${code})`)))),
-          effectText ? el('div', {class: `sub${impact.signedIn ? ' warn' : ''}`, style: 'margin-top:8px'}, effectText) : null)),
+          effectText ? el('div', {class: 'sub', style: 'margin-top:8px'}, effectText) : null)),
       seen.length ? el('div', {class: 'row'},
         el('div', {class: 'grow'}, el('div', {class: 'sub', style: 'margin:0 0 6px'}, allow ? 'Allow a country your callers came from' : 'Block a country your callers came from'),
           el('div', {class: 'chips'}, seen.map(g => el('button', {class: `chip chip-btn${allow ? '' : ' danger-chip'}`, type: 'button', disabled: state.busy,
             title: `${plural(g.callers, 'caller')}, ${plural(g.requests, 'request')}`, onclick: () => add(g.code)},
             allow ? 'Allow ' : 'Block ', countryTag(g.code), countryName(g.code), el('span', {class: 'count'}, plural(g.callers, 'caller'))))))) : null,
-      c.mode !== 'off' ? renderTravel() : null,
-      c.mode !== 'off' ? el('div', {class: 'row'},
-        el('div', {class: 'grow'}, el('div', {class: 'title'}, helpLabel('Block for',
-          'Applies to every address, signed in or not, about 15 seconds after its first request. Changing the rule lifts blocks it no longer wants at once.'))),
-        el('select', {id: 'country-minutes', disabled: state.busy, 'aria-label': 'Block for', onchange: e => saveCountries({...c, minutes: Number(e.target.value) || null}, 'Saved.')},
-          BLOCK_DURATIONS.filter(([value]) => value !== '60').map(([value, text]) =>
-            el('option', {value, selected: String(c.minutes ?? '') === value}, text)))) : null);
+      c.mode !== 'off' ? renderTravel() : null);
   }
 
   const travelling = code => (state.status?.travel || []).some(t => t.code === code && t.until * 1000 > Date.now());
@@ -1556,12 +1564,12 @@
     const signed = newly.filter(row => row.status === 'authenticated').length;
     const lines = [lead,
       ruleBlocks(value, mine) && !ruleBlocks(current, mine) ? `This blocks ${countryName(mine)}, where you are connecting from: this browser will be cut off until you change the rule from your home network.` : null,
-      newly.length ? `${plural(newly.length, 'caller')} from ${nameList([...new Set(newly.map(row => state.countries[row.ip]))])} will be blocked within 15 seconds${signed ? `, including ${signed} that signed in to Home Assistant` : ''}.` : null,
+      newly.length ? `New requests from ${nameList([...new Set(newly.map(row => state.countries[row.ip]))])} will be denied right away${signed ? `, including callers that signed in to Home Assistant` : ''}.` : null,
     ].filter(Boolean);
     if (lines.length && !confirm(`${lines.join('\n\n')}\n\nSave the rule?`)) { render(); return; }
-    let lifted = 0, ok = false;
-    await act(async () => { lifted = (await api('settings', {countries: value})).lifted || 0; ok = true; await refreshBlocks(); });
-    if (ok) { say(`${done}${lifted ? ` Lifted ${plural(lifted, 'existing block')}.` : ''}`); render(); }
+    let ok = false;
+    await act(async () => { await api('settings', {countries: value}); ok = true; await refreshBlocks(); });
+    if (ok) { say(done); render(); }
   }
 
   async function setGeolocation(on, input) {

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "home-assistant" / "connector")]
 from aiohttp import web
 import service
+import countryguard
 from metrics import Metrics
 
 
@@ -220,19 +221,82 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.parse_location({"error": True}), ("", ""))
         self.assertEqual(service.parse_location({"country_code": "XYZ"}), ("", ""))
 
-    def test_country_rules_block_on_first_sight(self):
-        found = {"203.0.113.7": ("Moscow, Russia", "RU"), "198.51.100.2": ("Porto, Portugal", "PT"),
-                 "192.0.2.5": ("", ""), "192.0.2.9": ("Berlin, Germany", "DE")}
-        rows = []
-        added = service.apply_country_rules(found, rows, {"mode": "block", "codes": ["RU", "DE"], "minutes": 60}, now=1000)
-        # Signed-in addresses are blocked too (192.0.2.9 stands for one); unknown countries are not.
-        self.assertEqual([row["cidr"] for row in added], ["203.0.113.7", "192.0.2.9"])
-        self.assertEqual((added[0]["source"], added[0]["until"]), ("country", 1000 + 3600))
-        self.assertIn("Russia (RU)", added[0]["reason"])
-        allow = service.apply_country_rules(found, [], {"mode": "allow", "codes": ["PT"], "minutes": None}, now=1000)
-        self.assertEqual(sorted(row["cidr"] for row in allow), ["192.0.2.9", "203.0.113.7"])
-        self.assertIsNone(allow[0]["until"])
-        self.assertEqual(service.apply_country_rules(found, [], {"mode": "off", "codes": ["RU"], "minutes": 60}), [])
+    def test_country_rule_evaluation(self):
+        block = {"mode": "block", "codes": ["RU", "DE"], "travel": []}
+        self.assertTrue(countryguard.evaluate(block, "RU", 0))
+        self.assertTrue(countryguard.evaluate(block, "DE", 0))
+        self.assertFalse(countryguard.evaluate(block, "PT", 0))
+        allow = {"mode": "allow", "codes": ["PT"], "travel": []}
+        self.assertTrue(countryguard.evaluate(allow, "RU", 0))
+        self.assertFalse(countryguard.evaluate(allow, "PT", 0))
+        # Off, unknown country, and a missing/odd policy all mean "allow".
+        self.assertFalse(countryguard.evaluate({"mode": "off", "codes": ["RU"], "travel": []}, "RU", 0))
+        self.assertFalse(countryguard.evaluate(block, "", 0))
+        self.assertFalse(countryguard.evaluate(None, "RU", 0))
+        # Travel mode lets a blocked country through until its time runs out.
+        travelling = {"mode": "block", "codes": ["ES"], "travel": [{"code": "ES", "until": 2000}]}
+        self.assertFalse(countryguard.evaluate(travelling, "ES", 1000))
+        self.assertTrue(countryguard.evaluate(travelling, "ES", 2001))
+
+    def test_country_guard_denies_by_database_lookup(self):
+        class FakeDB:
+            def country(self, ip):
+                return {"203.0.113.7": "RU", "198.51.100.2": "PT"}.get(ip, "")
+        guard = countryguard.CountryGuard()
+        guard.policy, guard.db = {"mode": "block", "codes": ["RU"], "travel": []}, FakeDB()
+        self.assertEqual(guard.denied("203.0.113.7", now=0), "RU")  # blocked country
+        self.assertIsNone(guard.denied("198.51.100.2", now=0))      # allowed country
+        self.assertIsNone(guard.denied("", now=0))                  # no address
+        self.assertIsNone(guard.denied("10.0.0.1", now=0))          # unknown country
+        guard.db = None
+        self.assertIsNone(guard.denied("203.0.113.7", now=0))       # no database -> allow
+        guard.policy, guard.db = {"mode": "off", "codes": [], "travel": []}, FakeDB()
+        self.assertIsNone(guard.denied("203.0.113.7", now=0))       # rule off -> allow
+
+    def test_country_blocks_are_migrated_out_of_the_block_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "blocks.json"
+            now = time.time()
+            path.write_text(json.dumps([
+                {"cidr": "203.0.113.7", "until": None, "reason": "Country: ES is blocked", "source": "country", "created": now},
+                {"cidr": "192.0.2.1", "until": None, "reason": "Blocked by you", "source": "manual", "created": now},
+                {"cidr": "198.51.100.2", "until": None, "reason": "Noisy", "source": "auto", "created": now}]))
+            with patch.object(service, "BLOCKS", path):
+                rows = service.read_blocks(now=now)
+            self.assertEqual([(row["cidr"], row["source"]) for row in rows],
+                             [("192.0.2.1", "manual"), ("198.51.100.2", "auto")])
+
+    def test_write_country_policy_publishes_only_the_rule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policy_path, settings_path = Path(directory) / "country-policy.json", Path(directory) / "settings.json"
+            settings_path.write_text(json.dumps({"countries": {"mode": "block", "codes": ["RU", "DE"], "minutes": 60},
+                                                 "travel": [{"code": "ES", "until": 9999999999}]}))
+            with patch.object(service, "COUNTRY_POLICY", policy_path), patch.object(service, "SETTINGS", settings_path):
+                service.write_country_policy()
+            self.assertEqual(json.loads(policy_path.read_text()),
+                             {"mode": "block", "codes": ["DE", "RU"], "travel": [{"code": "ES", "until": 9999999999}]})
+
+    def test_country_guard_reloads_policy_and_fails_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "country-policy.json"
+            guard = countryguard.CountryGuard(db_file=Path(directory) / "missing.gz", policy_file=path)
+            guard.reload_policy()
+            self.assertFalse(guard.active)  # no file -> rule off
+            path.write_text(json.dumps({"mode": "block", "codes": ["RU"], "travel": []}))
+            guard.reload_policy()
+            self.assertTrue(guard.active)
+            self.assertEqual(guard.policy["codes"], ["RU"])
+            # Unreadable content falls back to off rather than crashing.
+            path.write_text("{ not json")
+            guard.policy_mtime = None
+            guard.reload_policy()
+            self.assertFalse(guard.active)
+            # An active rule but no database leaves db empty, so denied() lets everything through.
+            path.write_text(json.dumps({"mode": "block", "codes": ["RU"], "travel": []}))
+            guard.policy_mtime = None
+            guard.reload_policy()
+            guard.reload_db()
+            self.assertIsNone(guard.db)
 
     async def test_location_lookups_share_the_daily_cap_and_cache(self):
         with patch.object(service, "GEOLOCATION_CACHE", {"8.8.8.8": (time.monotonic(), "Porto, Portugal", "PT")}), \
@@ -502,53 +566,45 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 service.valid_travel(bad, now)
 
-    def test_travel_mode_lets_a_blocked_country_through_until_it_ends(self):
-        found = {"203.0.113.7": ("", "ES"), "198.51.100.2": ("", "RU")}
-        policy = {"mode": "block", "codes": ["ES", "RU"], "minutes": 60}
-        travel = [{"code": "ES", "until": 2000}]
-        added = service.apply_country_rules(found, [], policy, now=1000, travel=travel)
-        self.assertEqual([row["cidr"] for row in added], ["198.51.100.2"])
-        later = service.apply_country_rules(found, [], policy, now=2001, travel=travel)
-        self.assertEqual(sorted(row["cidr"] for row in later), ["198.51.100.2", "203.0.113.7"])
-        allow = service.apply_country_rules(found, [], {"mode": "allow", "codes": ["PT"], "minutes": 60}, now=1000, travel=travel)
-        self.assertEqual([row["cidr"] for row in allow], ["198.51.100.2"])
+    def test_metrics_record_country_denials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            m = Metrics(history_path=Path(directory) / "ip.json", traffic_path=Path(directory) / "traffic.json")
+            m.country_denied("203.0.113.7", "RU", "/api/websocket")
+            m.country_denied("198.51.100.2", "RU", "/")
+            m.country_denied("203.0.113.9", "CN", "/auth/login_flow")
+            snap = m.snapshot()
+            self.assertEqual(snap["country_denied_total"], 3)
+            self.assertEqual(snap["country_denial_counts"], {"RU": 2, "CN": 1})
+            self.assertEqual(snap["country_denials"][0]["ip"], "203.0.113.7")
+            self.assertEqual(snap["country_denials"][-1]["country"], "CN")
+            self.assertEqual(snap["country_denials"][-1]["route"], "/auth/login_flow")
 
-    def test_country_blocks_know_their_country(self):
-        self.assertEqual(service.block_country({"source": "country", "reason": "Country: ES is blocked"}), "ES")
-        self.assertEqual(service.block_country({"source": "country", "reason": "Country: Madrid, Spain (ES) is not on the allowed list"}), "ES")
-        self.assertIsNone(service.block_country({"source": "manual", "reason": "Country: ES is blocked"}))
-        self.assertIsNone(service.block_country({"source": "country", "reason": "scanner"}))
-
-    async def test_turning_on_travel_mode_lifts_country_blocks_and_is_logged(self):
+    async def test_country_rule_change_writes_policy_and_keeps_manual_blocks(self):
         with tempfile.TemporaryDirectory() as directory:
             state = self.paired_state(directory)
-            sent = []
-
-            async def relay(connection, action, payload=None, authenticate=True, token=None):
-                sent.append(payload)
-                return 200, {}
             now = time.time()
+            # A leftover country block (from the old scheme) plus a real manual block.
             (state / "blocks.json").write_text(json.dumps([
                 {"cidr": "203.0.113.7", "until": None, "reason": "Country: ES is blocked", "source": "country", "created": now},
-                {"cidr": "198.51.100.2", "until": None, "reason": "Country: RU is blocked", "source": "country", "created": now},
                 {"cidr": "192.0.2.1", "until": None, "reason": "Blocked by you", "source": "manual", "created": now}]))
             (state / "settings.json").write_text(json.dumps({"homeassistant_url": "http://homeassistant:8123", "app_option_url": "http://homeassistant:8123",
                                                               "countries": {"mode": "block", "codes": ["ES", "RU"], "minutes": 60}}))
-            with patch.object(service, "BLOCKS", state / "blocks.json"), patch.object(service, "SETTINGS", state / "settings.json"),                     patch.object(service, "APP_CONFIG", state / "missing-config.yaml"), patch.object(service, "relay_request", relay),                     patch.dict(os.environ, {"HOMEASSISTANT_URL": "http://homeassistant:8123"}):
-                response = await service.update_settings(Request({"travel": [{"code": "ES", "until": now + 7 * 86400}]}))
-                self.assertEqual(json.loads(response.text)["travel"][0]["code"], "ES")
-                self.assertEqual([row["cidr"] for row in service.read_blocks()], ["198.51.100.2", "192.0.2.1"])
-                self.assertEqual(len(sent[-1]["blocks"]), 2)
-                titles = [row["title"] for row in service.read_events()]
-                self.assertEqual(titles, ["Lifted 1 country block", "Travel mode: ES allowed"])
-                # Taking RU off the rule lifts its block too; the manual block stays.
+            with patch.object(service, "BLOCKS", state / "blocks.json"), patch.object(service, "SETTINGS", state / "settings.json"), \
+                    patch.object(service, "COUNTRY_POLICY", state / "country-policy.json"), \
+                    patch.object(service, "APP_CONFIG", state / "missing-config.yaml"), \
+                    patch.dict(os.environ, {"HOMEASSISTANT_URL": "http://homeassistant:8123"}):
                 response = await service.update_settings(Request({"countries": {"mode": "block", "codes": ["ES"], "minutes": 60}}))
-                self.assertEqual(json.loads(response.text)["lifted"], 1)
+                body = json.loads(response.text)
+                self.assertEqual(body["lifted"], 0)  # country rules no longer create or lift per-address blocks
+                # The old country row is migrated out; the manual block stays.
                 self.assertEqual([row["cidr"] for row in service.read_blocks()], ["192.0.2.1"])
-                self.assertEqual(service.read_events()[0]["title"], "Lifted 1 country block")
-                service.expire_travel(now + 8 * 86400)
-                self.assertEqual(service.app_settings()["travel"], [])
-                self.assertEqual(service.read_events()[0]["title"], "Travel mode for ES ended")
+                # The connector gets the new rule through the policy file, and only the rule.
+                self.assertEqual(json.loads((state / "country-policy.json").read_text()),
+                                 {"mode": "block", "codes": ["ES"], "travel": []})
+                # Travel changes are still logged and republished.
+                await service.update_settings(Request({"travel": [{"code": "ES", "until": now + 7 * 86400}]}))
+                self.assertEqual(service.read_events()[0]["title"], "Travel mode: ES allowed")
+                self.assertEqual(json.loads((state / "country-policy.json").read_text())["travel"][0]["code"], "ES")
 
     async def test_events_are_logged_newest_first_even_with_notifications_off(self):
         with patch.object(service, "SETTINGS", self.logs / "settings.json"):

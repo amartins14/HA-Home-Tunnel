@@ -41,7 +41,11 @@ One list with three views: **Callers**, **Requests** and, when the relay has tur
 
 ### Blocked addresses
 
-Everything the relay is turning away, why, and for how long. Add an address or range (like `203.0.113.0/24`) at the bottom, or **Unblock** one. Blocking needs relay 0.5.0 or newer.
+The addresses **you** blocked by hand, why, and for how long. Add an address or range (like `203.0.113.0/24`) at the bottom, or **Unblock** one. Blocking needs relay 0.5.0 or newer.
+
+### Automatically blocked
+
+A separate list, shown only when there's something in it: the addresses automatic lockdown blocked for a burst of denied requests or login attempts, each with why and how long is left. **Unblock** one early if you need to. These are kept apart from your own manual blocks on purpose.
 
 ### Country rule
 
@@ -49,9 +53,9 @@ Everything the relay is turning away, why, and for how long. Add an address or r
 - **Block these:** callers from the listed countries are blocked; every other country gets through.
 - **Only allow these:** callers from the listed countries get through; every other country is blocked.
 
-The card says in plain words what the rule does and how many recent callers it blocks. Add countries with the picker, or with one tap from the countries your callers came from. Before saving, the dashboard tells you who a change would newly block (and asks again if it would block you or switches between the two modes, since the same list means the opposite). Changing the rule, turning it off or using travel mode lifts the blocks it no longer wants straight away. Each address is checked within about 15 seconds of being seen, so its first requests get through. **The rule applies to every address, including ones that have signed in to Home Assistant.** If you'll be travelling, add the countries you'll visit first, or you'll be locked out until you change the rule from your home network. The card warns you, and the dashboard asks before saving, when a rule would block the browser you're using. Country blocks last 30 days by default.
+The rule is enforced **as each request arrives**: the app looks the caller's address up in the offline country database and, if the rule blocks that country, turns the request away at once. It never adds per-address entries to your Blocked list, so that list stays short. Each blocked country shows how many requests it has turned away, and the card totals them. Add countries with the picker, or with one tap from the countries your callers came from. Before saving, the dashboard tells you what a change would newly deny (and asks again if it would block you, or switches between the two modes, since the same list means the opposite). **The rule applies to every address, including ones that have signed in to Home Assistant.** If you'll be travelling, add the countries you'll visit first, or you'll be locked out until you change the rule from your home network.
 
-**Travel mode** lets a country through for a while: pick it and how long (1 day to 90 days), then **Let through**. The rule doesn't block callers from there until the time runs out, existing country blocks for it are lifted straight away, and it turns itself off afterwards. Set it up before you leave, from home or while you're still allowed in.
+**Travel mode** lets a country through for a while: pick it and how long (1 day to 90 days), then **Let through**. The rule doesn't block callers from there until the time runs out, and it turns itself off afterwards. Set it up before you leave, from home or while you're still allowed in.
 
 ### Automatic lockdown
 
@@ -173,7 +177,7 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 - **Public check failing:** the relay answers, but requests aren't coming back through this tunnel. Usually a proxy or CDN in front of IIS, or a second relay worker. The app reconnects on its own.
 - **An app's web UI doesn't load through the tunnel:** check **Activity → Refused**. Home Assistant's own WebSocket and any WebSocket inside an app web UI are allowed (relay 0.5.1 or newer; older relays only allow Zigbee2MQTT's). Everything else is refused; these rules are fixed in the relay and app.
 - **A data-heavy page (like the add-on store) shows "Connection lost":** update to app 0.7.9 and relay 0.5.4. Older versions cut off WebSocket messages over 1 MB, and the catalogue reply is several MB.
-- **A country rule didn't block my test:** give it 15 seconds after the first request. **Settings → Locations** shows whether the country database is ready.
+- **A country rule didn't block my test:** make sure the country database is ready in **Settings → Locations** — the rule can't act on a country until it can look the address up.
 - **An iPhone offers to download a file called "authorize":** update the relay to 0.5.2. Older relays sent an empty error while Home Assistant reconnected, which Safari treats as a download.
 - **Notifications say there's no API access:** restart the app; if that doesn't help, reinstall it so Home Assistant grants the permission again.
 

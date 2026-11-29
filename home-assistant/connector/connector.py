@@ -16,6 +16,7 @@ from yarl import URL
 from aiohttp import web
 from metrics import Metrics, application
 from audit import AuditLog
+import countryguard
 from policy import LOCAL, REMOTE, ORIGIN, MAX_HTTP, MAX_RESPONSE, HTTP_CHUNK, MAX_WS, MAX_FRAME, RESPONSE_HEADERS, OPTIONS, ProtocolError, local_url, parse, payload, token_from_file
 
 TOKEN_PATH = Path(os.environ.get("HOME_TUNNEL_TOKEN_FILE", "/data/state/tunnel-token.txt"))
@@ -24,6 +25,8 @@ TLS = ssl.create_default_context()
 LOG = logging.getLogger("amdeploy-tunnel")
 MAX_HTTP_JOBS, MAX_WEBSOCKETS = 8, 8
 METRICS = Metrics()
+GUARD = countryguard.CountryGuard()
+COUNTRY_REFRESH_INTERVAL = 10
 AUDIT = None
 STATUS_PATH = Path("/data/state/status.json")
 PUBLIC_CHECK_INTERVAL = 30
@@ -106,6 +109,15 @@ def forwarded(message):
     if forward_client_ip() and message.get("client_ip"):
         headers["X-Forwarded-For"] = message["client_ip"]
     return headers
+
+
+async def refresh_country_guard():
+    """Keep the country guard's policy and database current. The database parse is heavy, so it runs
+    in a thread; the per-request check itself (GUARD.denied) stays a pure in-memory lookup."""
+    while True:
+        GUARD.reload_policy()
+        await asyncio.to_thread(GUARD.reload_db)
+        await asyncio.sleep(COUNTRY_REFRESH_INTERVAL)
 
 
 class Connector:
@@ -257,8 +269,18 @@ class Connector:
             METRICS.update(message, stats)
             return
         if kind in {"http", "ws_open"}:
-            if kind == "http" and message["method"] == "GET" and message["path"] == self.probe_path:
+            probe = kind == "http" and message["method"] == "GET" and message["path"] == self.probe_path
+            if probe:
                 self.probe_seen = True
+            # Country rules are enforced here, per request: deny a blocked country instead of
+            # forwarding to Home Assistant, without ever creating a per-address block. Never the probe.
+            if not probe:
+                code = GUARD.denied(message.get("client_ip"))
+                if code:
+                    METRICS.country_denied(message.get("client_ip"), code, message.get("path"))
+                    await self.send({"type": "http_response", "id": message["id"], "status": 403, "headers": {}, "body": ""}
+                                    if kind == "http" else {"type": "ws_close", "id": message["id"]})
+                    return
             count = sum(job_kind == kind for job_kind, _ in self.jobs.values())
             maximum = MAX_HTTP_JOBS if kind == "http" else MAX_WEBSOCKETS
             if count >= maximum:
@@ -355,6 +377,7 @@ class Connector:
     async def run(self):
         heartbeat = asyncio.create_task(self.heartbeat())
         public_check = asyncio.create_task(self.watch_public())
+        country = asyncio.create_task(refresh_country_guard())
         try:
             async for frame in self.tunnel:
                 if frame.type != aiohttp.WSMsgType.TEXT:
@@ -363,10 +386,11 @@ class Connector:
         finally:
             heartbeat.cancel()
             public_check.cancel()
+            country.cancel()
             pending = [task for _, task in list(self.jobs.values())]
             for task in pending:
                 task.cancel()
-            await asyncio.gather(heartbeat, public_check, *pending, return_exceptions=True)
+            await asyncio.gather(heartbeat, public_check, country, *pending, return_exceptions=True)
             self.sockets.clear()
 
 async def connect():

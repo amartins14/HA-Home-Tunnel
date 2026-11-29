@@ -123,12 +123,16 @@ class CountryDatabaseServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((data["enabled"], data["locations"]), (False, {}))
 
     async def test_country_rules_use_the_local_database(self):
+        import countryguard
         self.files["2026-10"] = packed(SAMPLE)
         await service.download_country_db(["2026-10"])
-        found = {ip: ("", code) for ip in ["185.100.0.1", "8.8.8.8"] if (code := service.local_country(ip))}
-        added = service.apply_country_rules(found, [], {"mode": "allow", "codes": ["PT"], "minutes": 60}, now=1000)
-        self.assertEqual([row["cidr"] for row in added], ["8.8.8.8"])
-        self.assertIn("Country: US", added[0]["reason"])
+        # The offline database resolves each address's country...
+        self.assertEqual(service.local_country("185.100.0.1"), "PT")
+        self.assertEqual(service.local_country("8.8.8.8"), "US")
+        # ...and an "allow PT" rule denies the US address but lets the Portuguese one through.
+        policy = {"mode": "allow", "codes": ["PT"], "travel": []}
+        self.assertTrue(countryguard.evaluate(policy, service.local_country("8.8.8.8"), 0))
+        self.assertFalse(countryguard.evaluate(policy, service.local_country("185.100.0.1"), 0))
 
 
 if __name__ == "__main__":

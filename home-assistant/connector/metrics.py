@@ -11,7 +11,7 @@ import time
 import logging
 from aiohttp import web
 
-VERSION = "0.7.16"
+VERSION = "0.7.17"
 PUBLIC_HEALTH_MAX_AGE = 90
 IP_HISTORY_PATH = Path("/data/state/caller-ips.json")
 IP_HISTORY_TTL = 30 * 24 * 60 * 60
@@ -93,6 +93,10 @@ class Metrics:
         self.load_traffic()
         # Per-caller denied answers and login attempts over the last 10 minutes, for lockdowns.
         self.suspects = {}
+        # Requests the connector turned away by country rule, for the dashboard.
+        self.country_denials = deque(maxlen=50)
+        self.country_denial_counts = {}
+        self.country_denied_total = 0
 
     @staticmethod
     def ip_value(value):
@@ -295,6 +299,13 @@ class Metrics:
     def closed(self, connection_id):
         self.sessions.pop(connection_id, None)
 
+    def country_denied(self, ip, code, path=None):
+        """Record a request the connector turned away because the country rule blocks its country."""
+        self.country_denials.append({"ip": ip or "unknown", "country": code, "route": str(path or "")[:200],
+                                     "at": datetime.now(timezone.utc).isoformat()})
+        self.country_denial_counts[code] = self.country_denial_counts.get(code, 0) + 1
+        self.country_denied_total += 1
+
     def update(self, message, counters, now=None):
         now = time.monotonic() if now is None else now
         current = message["stats"]
@@ -380,6 +391,8 @@ class Metrics:
             "caller_ips": callers, "caller_ip_retention_days": 30, "caller_ip_history_ok": self.ip_history_ok,
             "unique_ips_15m":len(clients), "clients":clients[:100],
             "lockdown_candidates": self.lockdown_candidates(now),
+            "country_denials": list(self.country_denials), "country_denial_counts": dict(self.country_denial_counts),
+            "country_denied_total": self.country_denied_total,
             "authenticated_connections":len(sessions), "authenticated_ips":len({s["ip"] for s in sessions if s["ip"] != "unknown"}), "authenticated_sessions":sessions,
             "last_client_ip": recent[-1]["ip"] if recent else "none"}
 
