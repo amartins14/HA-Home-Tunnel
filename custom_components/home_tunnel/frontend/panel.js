@@ -22,6 +22,8 @@ const SUPPORT_CSS = `
   .ht-row:first-child { border-top: 0; }
   .ht-grow { flex: 1; min-width: 140px; }
   .ht-sub { font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; line-height: 1.4; overflow-wrap: anywhere; }
+  .ht-sub.warn { color: var(--warning-color); }
+  .ht-sub.bad { color: var(--error-color); }
   .ht-value { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
   .ht-mono { font-family: var(--code-font-family, monospace); }
   .ht-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
@@ -46,6 +48,11 @@ const SUPPORT_CSS = `
   .ht-chipx { border: 0; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1; padding: 0 0 0 4px; cursor: pointer; }
   .ht-cc { display: inline-block; min-width: 22px; padding: 0 3px; border-radius: 4px; border: 1px solid currentColor; font-family: var(--code-font-family, monospace); font-size: 11px; font-weight: 600; text-align: center; }
   .ht-count { font-weight: 600; margin-left: 2px; }
+  .ht-more { border-top: 1px solid var(--divider-color); }
+  .ht-morehead { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; padding: 10px 0; cursor: pointer; }
+  .ht-caret { color: var(--secondary-text-color); }
+  .ht-morebody { padding: 0 0 10px; }
+  .ht-link { color: var(--primary-color); text-decoration: none; }
 `;
 
 const BLOCK_DURATIONS = [
@@ -64,6 +71,15 @@ try { _regionNames = new Intl.DisplayNames([navigator.language || 'en', 'en'], {
 const countryName = (code) => { try { return _regionNames?.of(code) || code; } catch (err) { return code; } };
 const countryTag = (code) => (/^[A-Z]{2}$/.test(code || '') ? el('span', { class: 'ht-cc' }, code) : null);
 const countriesReady = (s) => !!(s?.country_db?.available || s?.geolocation_enabled);
+const NOTIFY_EVENTS = [
+  ['offline', 'Tunnel offline', 'When the connector can’t reach the relay for 3 minutes, and when it’s back'],
+  ['signin', 'New sign-in', 'When someone signs in from an address that never signed in before'],
+  ['attention', 'Needs attention', 'Bursts of denied requests, server errors or dropped audit events'],
+  ['blocked', 'Address blocked', 'When automatic lockdown blocks an address'],
+  ['relay_update', 'Relay update', 'When a new relay release is published'],
+  ['certificate', 'Certificate expiring', 'When the relay’s HTTPS certificate has less than 14 days left'],
+];
+const notifyLabel = (target) => (target === 'persistent_notification' ? 'Home Assistant bell' : target.replace(/^notify\./, 'Notify: '));
 const nameList = (codes) => {
   const names = codes.map(countryName);
   return names.length <= 1 ? (names[0] || '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -108,7 +124,7 @@ class HomeTunnelPanel extends HTMLElement {
       tab: (location.hash.slice(1) || 'overview'),
       status: null, telemetry: null, blocks: null, error: null, message: null, busy: false,
       blockCidr: '', blockMinutes: '1440', lockdownDraft: null, open: {},
-      travelPick: '', travelDays: '7',
+      travelPick: '', travelDays: '7', targets: null, geoSaving: false,
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -205,6 +221,8 @@ class HomeTunnelPanel extends HTMLElement {
       body.push(...this._overview());
     } else if (st.tab === 'security') {
       body.push(...this._security());
+    } else if (st.tab === 'settings') {
+      body.push(...this._settings());
     } else {
       body.push(card({ title: TABS.find(([id]) => id === st.tab)[1] },
         el('div', { class: 'ht-muted' }, 'This section is being moved to the new panel.')));
@@ -487,6 +505,198 @@ class HomeTunnelPanel extends HTMLElement {
 
   async _saveTravel(travel, done) {
     await this._act(async () => { await this._api('POST', 'settings', { travel }); }, done);
+  }
+
+  // ----- shared row/collapsible helpers -----
+  _more(key, heading, ...body) {
+    const open = !!this._state.open[key];
+    return el('div', { class: 'ht-more' },
+      el('button', { class: 'ht-morehead', type: 'button', 'aria-expanded': String(open),
+        onClick: () => { this._state.open[key] = !open; this._render(); } },
+        el('div', { class: 'ht-grow' }, heading), el('span', { class: 'ht-caret' }, open ? '▾' : '▸')),
+      ...(open ? [el('div', { class: 'ht-morebody' }, ...body.filter(Boolean))] : []));
+  }
+
+  _toggleRow(label, sub, checked, onChange, disabled) {
+    return el('div', { class: 'ht-row' },
+      el('div', { class: 'ht-grow' }, label, sub ? el('div', { class: 'ht-sub' }, sub) : null),
+      switchToggle({ checked: !!checked, disabled, onChange }));
+  }
+
+  _factRow(title, value, sub, tone) {
+    return el('div', { class: 'ht-row' },
+      el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, title), sub ? el('div', { class: `ht-sub ${tone || ''}` }, sub) : null),
+      el('div', { class: 'ht-value' }, value));
+  }
+
+  _chip(text, tone = '') { return el('span', { class: `ht-chip ${tone}` }, text); }
+
+  // ----- Settings -----
+  _settings() {
+    return [el('div', { class: 'ht-cols2' }, this._relayCard(), this._notifications(), this._locations(), this._maintenance())];
+  }
+
+  _relayCard() {
+    const s = this._state.status;
+    const latestDev = /-dev(?:\.|$)/i.test(s.latest_relay_version || '');
+    let status, tone;
+    if (!s.relay_version) { status = s.paired ? 'Waiting for the relay to report its version' : 'Not paired'; tone = ''; }
+    else if (!s.latest_relay_version) { status = 'Release information isn’t available yet'; tone = ''; }
+    else if (latestDev) { status = `Development build ${s.latest_relay_version} is the latest`; tone = 'info'; }
+    else if (s.relay_update_available) { status = `Update available: ${s.latest_relay_version}`; tone = 'warn'; }
+    else { status = 'Up to date'; tone = 'ok'; }
+    const health = s.relay_health || {};
+    const cert = health.certificate_error === 'not_trusted' ? ['Not trusted by this system', 'bad']
+      : health.certificate_error ? ['Couldn’t be checked', 'warn']
+      : typeof health.certificate_days_left === 'number'
+        ? [`Expires in ${plural(health.certificate_days_left, 'day')}`, health.certificate_days_left < 14 ? 'warn' : '']
+        : ['Checked after pairing', ''];
+    const link = (href, text) => (href ? el('a', { class: 'ht-link', href, target: '_blank', rel: 'noopener noreferrer' }, text) : null);
+    return card({ title: 'Relay' },
+      el('div', { class: 'ht-sub', style: 'padding:0 0 8px' }, s.paired ? s.relay_url : 'Not paired'),
+      s.paired ? this._factRow('Connection', s.relay_latency_ms != null ? `${fmt(s.relay_latency_ms)} ms` : '—',
+        `HTTPS certificate: ${cert[0].charAt(0).toLowerCase()}${cert[0].slice(1)}`, cert[1]) : null,
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Versions'),
+          el('div', { class: 'ht-sub' }, `Relay ${s.relay_version || '—'} · app ${s.home_tunnel_version || 'unknown'}`),
+          s.relay_compatible === false ? el('div', { class: 'ht-sub warn' }, 'Compatibility with this app version isn’t confirmed.') : null),
+        this._chip(status, tone)),
+      this._more('relay-links', el('div', { class: 'ht-title' }, 'Release notes and update guide'),
+        el('div', { class: 'ht-sub' }, `The app updates through Home Assistant; the relay is updated by hand on the IIS host.${s.release_checked_at ? ` Releases checked ${ago(new Date(s.release_checked_at * 1000).toISOString())}.` : ''}`),
+        el('div', { class: 'ht-row', style: 'gap:12px;border:0;padding:8px 0 0' }, link(s.release_url, 'Releases'), link(s.changelog_url, 'Changelog'), link(s.manual_update_url, 'Relay update guide'))));
+  }
+
+  _notifications() {
+    const s = this._state.status;
+    if (!s.notifications_available) {
+      return card({ title: 'Notifications' }, el('div', { class: 'ht-sub warn', style: 'padding:8px 0' },
+        'Home Assistant didn’t give this app API access, so it can’t send notifications. Restart the app after updating it; if this stays, reinstall it.'));
+    }
+    if (this._state.targets == null) this._loadTargets();
+    const places = s.notifications?.targets || [];
+    const known = this._state.targets?.targets || ['persistent_notification'];
+    const available = known.filter((t) => !places.some((p) => p.target === t));
+    const saveAt = (i, changes) => this._saveNotifications(places.map((p, j) => (j === i ? { ...p, ...changes } : p)));
+    const place = (p, i) => {
+      const on = NOTIFY_EVENTS.filter(([k]) => p.events[k]).length;
+      const heading = el('div', {},
+        el('div', { class: 'ht-title' }, notifyLabel(p.target)),
+        el('div', { class: `ht-sub ${p.enabled ? '' : 'warn'}` }, p.enabled ? `${on} of ${NOTIFY_EVENTS.length} alerts` : 'Paused'));
+      return this._more(`notify:${p.target}`, heading,
+        this._toggleRow('Send alerts here', null, p.enabled, (v) => saveAt(i, { enabled: v }), this._state.busy),
+        ...NOTIFY_EVENTS.map(([k, title, sub]) => this._toggleRow(helpLabel(title, sub), null, !!p.events[k],
+          (v) => saveAt(i, { events: { ...p.events, [k]: v } }), this._state.busy || !p.enabled)),
+        el('div', { class: 'ht-row', style: 'gap:8px' }, el('div', { class: 'ht-grow' }),
+          button('Send test', { disabled: this._state.busy || !p.enabled, onClick: () => this._testNotification(p.target) }),
+          button('Remove', { appearance: 'plain', variant: 'danger', disabled: this._state.busy, onClick: () => this._removePlace(i) })));
+    };
+    return card({ title: 'Notifications', help: 'Alerts always appear in the Overview timeline. Here you pick where else they go — and each place chooses its own alerts.' },
+      places.length ? places.map(place) : el('div', { class: 'ht-muted' }, 'No places yet. Alerts stay in the timeline until you add one.'),
+      this._state.targets?.error ? el('div', { class: 'ht-sub warn' }, 'Couldn’t list notify services from Home Assistant; only the bell is offered.') : null,
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Add a place'), el('div', { class: 'ht-sub' }, 'Send alerts to more than one place at once.')),
+        available.length
+          ? dropdown({ options: available.map((t) => ({ value: t, label: notifyLabel(t) })), value: '', placeholder: '+ Add', disabled: this._state.busy, onChange: (t) => this._addPlace(t) })
+          : el('div', { class: 'ht-sub' }, 'Every place is already added.')));
+  }
+
+  async _loadTargets() {
+    this._state.targets = { targets: ['persistent_notification'], error: null, loading: true };
+    try { this._state.targets = await this._api('GET', 'notify/targets'); }
+    catch (err) { this._state.targets = { targets: ['persistent_notification'], error: 'unreachable' }; }
+    this._render();
+  }
+
+  async _addPlace(target) {
+    if (!target) return;
+    const events = Object.fromEntries(NOTIFY_EVENTS.map(([k]) => [k, true]));
+    this._state.open[`notify:${target}`] = true;
+    await this._saveNotifications([...(this._state.status.notifications?.targets || []), { target, enabled: true, events }]);
+  }
+
+  async _removePlace(i) {
+    await this._saveNotifications((this._state.status.notifications?.targets || []).filter((_, j) => j !== i));
+  }
+
+  async _saveNotifications(targets) {
+    await this._act(() => this._api('POST', 'settings', { notifications: { targets } }), targets.length ? 'Notifications saved.' : 'Notifications are off.');
+  }
+
+  async _testNotification(target) {
+    await this._act(() => this._api('POST', 'notify/test', { target }), 'Test notification sent.');
+  }
+
+  _locations() {
+    const s = this._state.status;
+    const db = s.country_db || {};
+    const cities = !!s.geolocation_enabled;
+    const edition = db.month ? new Date(`${db.month}-15T00:00:00Z`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : null;
+    return card({ title: 'Locations' },
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, helpLabel('Country data', 'Looked up inside this app, so no caller address is sent anywhere.'),
+          el('div', { class: `ht-sub ${db.available ? '' : 'warn'}` }, db.available
+            ? `${edition} edition, updated ${ago(new Date(db.downloaded_at * 1000).toISOString())}.`
+            : db.error === 'download_failed' ? 'Couldn’t download the country database. Retrying every 15 minutes.'
+            : 'Downloading the country database (about 5 MB)…'),
+          el('div', { class: 'ht-sub' }, el('a', { class: 'ht-link', href: 'https://db-ip.com', target: '_blank', rel: 'noopener noreferrer' }, 'IP geolocation by DB-IP'), ', CC BY 4.0.')),
+        this._chip(db.available ? 'Ready' : db.error ? 'Unavailable' : 'Downloading', db.available ? 'ok' : 'warn')),
+      this._toggleRow(helpLabel('Show city names', 'Optional — country rules don’t need this.'),
+        this._state.geoSaving ? 'Saving…' : 'Sends public caller addresses to ipapi.co for an approximate city.',
+        cities, (on) => this._setGeolocation(on), this._state.geoSaving),
+      cities ? this._geoProblem(s.geolocation_status) : null);
+  }
+
+  async _setGeolocation(on) {
+    this._state.geoSaving = true; this._render();
+    try { await this._api('POST', 'settings', { geolocation_enabled: on }); await this._refresh(); }
+    catch (err) { this._say((err && err.message) || 'Could not save', true); }
+    finally { this._state.geoSaving = false; this._render(); }
+  }
+
+  _geoProblem(status) {
+    if (!status) return null;
+    if (status.remaining_today === 0) return el('div', { class: 'ht-sub warn' }, 'Today’s 200 city lookups are used up. New addresses get a city again tomorrow.');
+    if (status.error === 'rate_limited') return el('div', { class: 'ht-sub warn' }, 'ipapi.co is limiting city lookups. Cities appear as it allows.');
+    if (status.error === 'failed') return el('div', { class: 'ht-sub warn' }, 'The last city lookup failed. Failed addresses are retried after 15 minutes.');
+    return null;
+  }
+
+  _maintenance() {
+    const s = this._state.status;
+    const features = s.relay_features || [];
+    const needsRelay = (f) => (features.includes(f) ? null : 'Needs relay 0.5.0 or newer.');
+    const callers = this._state.telemetry?.metrics?.caller_ips || [];
+    return card({ title: 'Maintenance' },
+      s.paired ? el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Rotate the connector key'),
+          el('div', { class: `ht-sub ${needsRelay('rotate') ? 'warn' : ''}` }, needsRelay('rotate') || (s.rotation_pending ? 'A new key is waiting for the relay to confirm it.' : 'The tunnel reconnects in a few seconds.'))),
+        button('Rotate', { disabled: this._state.busy || !!needsRelay('rotate'), onClick: () => this._rotateKey() })) : null,
+      el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, helpLabel('Clear caller history', 'Forgets every stored caller address and sign-in marker. Blocks stay.'),
+          el('div', { class: 'ht-sub' }, 'Can’t be undone.')),
+        button('Clear', { variant: 'danger', disabled: this._state.busy || !callers.length, onClick: () => this._clearHistory() })),
+      s.paired ? el('div', { class: 'ht-row' },
+        el('div', { class: 'ht-grow' }, helpLabel('Unpair', 'This app and the relay forget each other. Pairing again needs a new setup code and web.config hash.'),
+          el('div', { class: 'ht-sub' }, 'Stops the tunnel.')),
+        button('Unpair', { variant: 'danger', disabled: this._state.busy, onClick: () => this._unpair() })) : null);
+  }
+
+  async _rotateKey() {
+    if (!await this._ask('The tunnel drops for a few seconds while the connector reconnects with the new key.', { title: 'Rotate the connector key?', confirm: 'Rotate', danger: false })) return;
+    await this._act(async () => {
+      const r = await this._api('POST', 'rotate-key');
+      if (!r.rotated) throw new Error('The relay hasn’t confirmed the new key yet. Home Tunnel keeps trying; both keys work meanwhile.');
+    }, 'Connector key rotated.');
+  }
+
+  async _unpair() {
+    if (!await this._ask('The tunnel stops, and pairing again needs a new setup code and web.config hash.', { title: `Unpair from ${this._state.status.relay_url}?`, confirm: 'Unpair' })) return;
+    await this._act(async () => { await this._api('POST', 'unpair'); this._setTab('overview'); }, 'Unpaired. Create a new setup code to pair again.');
+  }
+
+  async _clearHistory() {
+    if (!await this._ask('All stored caller addresses are removed. This can’t be undone.', { title: 'Clear caller history?', confirm: 'Clear' })) return;
+    await this._act(async () => { await this._api('POST', 'caller-ips/clear'); await this._refresh(); }, 'Caller history cleared.');
   }
 }
 
