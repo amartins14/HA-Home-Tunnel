@@ -42,4 +42,4 @@ export { colorWheel, rgb2hs, hs2rgb, wheelCss } from './components/wheel.js';
 // All kit CSS, for adopt(shadowRoot, kitCss) in one call.
 export const kitCss = [tokens, helpCss, cardCss, layoutCss, selCss, overlayCss, dateTimeCss, colorCss, controlsCss, dialogCss, textCss, pageCss, chartCss, uploadCss, wheelCss].join('\n');
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.5.3';

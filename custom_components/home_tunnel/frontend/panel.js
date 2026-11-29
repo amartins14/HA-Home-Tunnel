@@ -5,7 +5,7 @@
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
   dropdown, numberField, textField, ask, helpLabel,
-} from './ha-panel-kit-0.5.2/index.js';
+} from './ha-panel-kit-0.5.3/index.js';
 
 const TABS = [
   ['overview', 'Overview'],

@@ -11,10 +11,11 @@ export const uploadCss = /* css */ `
 .hpk-noupload{padding:${v('ha-space-3')};color:${v('secondary-text-color')};font-size:${v('ha-font-size-s')};border:1px dashed ${v('divider-color')};border-radius:${v('ha-border-radius-md')}}
 `;
 
-export function pictureUpload({ value = null, label, secondary, crop = true, size = 512, onChange, class: cls } = {}) {
+export function pictureUpload({ value = null, label, secondary, crop = true, size = 512, hass, onChange, class: cls } = {}) {
   if (hasHa('ha-picture-upload')) {
     const p = el('ha-picture-upload', { class: cls });
     Object.assign(p, { value, crop, size });
+    if (hass) p.hass = hass; // older HA versions read it; newer ones use HA's context
     if (crop) p.cropOptions = { round: true, quality: 0.75, aspectRatio: 1 }; // as HA's person dialog
     if (label) p.label = label;
     if (secondary) p.secondary = secondary;

@@ -114,10 +114,12 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
 // To re-render without losing the scroll position, keep the element and call
 //   pageEl.refresh({title, actions, back, tabs, narrow}, ...content)
 // instead of building a new page(). Options left out keep their current value.
+// pageEl.scrollToTop() scrolls the content back to the top (e.g. after a tab change).
 export function page(opts = {}, ...content) {
   const real = hasHa('ha-top-app-bar-fixed');
   const node = real ? el('ha-top-app-bar-fixed', { class: opts.class }) : el('div', { class: ['hpk-page', opts.class] });
   let state = {};
+  let restoring = 0; // the latest pending scroll restore; scrollToTop() cancels it
   node.refresh = (next = {}, ...items) => {
     state = { ...state, ...next };
     const { title = '', hass, narrow = false, actions, back, tabs: tabRow } = state;
@@ -126,12 +128,22 @@ export function page(opts = {}, ...content) {
       .map((x) => (x instanceof Node ? x : document.createTextNode(String(x))));
     if (real) {
       node.narrow = !!narrow;
+      // HA's elements in the new content draw a moment later, so the content can be briefly
+      // too short and the browser clamps the scroll to the top. Put it back once drawn.
+      const scroller = node.isConnected && node.scrollTarget !== window ? node.scrollTarget : null;
+      const top = scroller?.scrollTop || 0;
       node.replaceChildren(...nodes(
         el('div', { slot: 'navigationIcon' }, nav),
         el('div', { slot: 'title' }, title),
         actions?.length ? el('div', { slot: 'actionItems' }, actions) : null,
         tabRow ? el('div', { slot: 'subRow', class: 'hpk-tabwrap' }, tabRow) : null,
         items));
+      if (top) {
+        const restore = ++restoring;
+        const put = () => { if (restore === restoring && scroller.scrollTop !== top) scroller.scrollTop = top; };
+        setTimeout(put, 0); // after HA's elements have drawn (they render in microtasks)
+        setTimeout(put, 120); // and once more for slower ones
+      }
     } else {
       node.replaceChildren(
         el('header', { class: 'hpk-bar' }, nav, el('h1', { class: 'hpk-bar-title' }, title),
@@ -139,6 +151,13 @@ export function page(opts = {}, ...content) {
         el('div', null, items));
     }
     return node;
+  };
+  node.scrollToTop = () => {
+    restoring++;
+    // Inside HA the content scrolls in ha-top-app-bar-fixed's own scroller.
+    const target = real ? node.scrollTarget : null;
+    if (target && target !== window) target.scrollTop = 0;
+    else node.scrollIntoView?.({ block: 'start' });
   };
   return node.refresh(opts, ...content);
 }
