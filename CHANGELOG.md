@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.18
+
+- Fix: 0.7.17 wouldn't connect. Its new country-enforcement module was left out of the add-on image, so the connector crash-looped and the tunnel never came up. The module is now included (and a build check makes sure none is missed again).
+
 ## 0.7.17
 
 - Country rules no longer fill up **Blocked addresses**. A country rule now checks each request's country as it arrives and turns it away on the spot, instead of adding a block entry for every address. **Blocked addresses** is now just the addresses you blocked yourself; automatic lockdown blocks moved to their own **Automatically blocked** list. The Country rule card shows how many requests each country has had turned away, and the Activity **Blocked** view lists country-rule denials. Any old country entries are cleared from your block list automatically.

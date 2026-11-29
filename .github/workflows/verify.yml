@@ -23,6 +23,17 @@ jobs:
         run: .venv/bin/python -m unittest discover -s tests -v
       - name: Build Home Assistant app image
         run: docker build --tag home-tunnel-check home-assistant
+      - name: Verify every connector module is in the image
+        run: |
+          set -eu
+          # Catch a Dockerfile COPY that forgot a connector module (it would crash-loop at runtime).
+          ls home-assistant/connector/*.py | xargs -n1 basename | sort > /tmp/repo_modules
+          docker run --rm --entrypoint sh home-tunnel-check -c 'ls /app/*.py' | xargs -n1 basename | sort > /tmp/image_modules
+          if ! diff /tmp/repo_modules /tmp/image_modules; then
+            echo "Connector .py modules differ between the repo and the built image (a Dockerfile COPY is likely missing a file)."
+            exit 1
+          fi
+          echo "All connector modules are present in the image."
       - name: Verify isolated connector reads its destination option
         run: |
           set -eu
