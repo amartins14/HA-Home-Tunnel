@@ -16,6 +16,7 @@ import { pageCss } from './components/page.js';
 import { chartCss } from './components/chart.js';
 import { uploadCss } from './components/upload.js';
 import { wheelCss } from './components/wheel.js';
+import { colorDialogCss } from './components/colordialog.js';
 
 export { el, svg, mdi } from './core/el.js';
 export { hostContext, hasHa } from './core/context.js';
@@ -38,8 +39,9 @@ export { icon, iconButton, menuButton, backButton, tabs, page, fab, pageCss } fr
 export { chart, chartCss } from './components/chart.js';
 export { pictureUpload, uploadCss } from './components/upload.js';
 export { colorWheel, rgb2hs, hs2rgb, wheelCss } from './components/wheel.js';
+export { colorDialog, kelvin2rgb, colorDialogCss } from './components/colordialog.js';
 
 // All kit CSS, for adopt(shadowRoot, kitCss) in one call.
-export const kitCss = [tokens, helpCss, cardCss, layoutCss, selCss, overlayCss, dateTimeCss, colorCss, controlsCss, dialogCss, textCss, pageCss, chartCss, uploadCss, wheelCss].join('\n');
+export const kitCss = [tokens, helpCss, cardCss, layoutCss, selCss, overlayCss, dateTimeCss, colorCss, controlsCss, dialogCss, textCss, pageCss, chartCss, uploadCss, wheelCss, colorDialogCss].join('\n');
 
-export const VERSION = '0.5.3';
+export const VERSION = '0.5.5';

@@ -66,10 +66,12 @@ export const HA_DEFAULTS = {
   'ha-slider-indicator-color': 'var(--primary-color, #009ac7)',
   'ha-slider-thumb-color': 'var(--primary-color, #009ac7)',
   // Screen insets HA sets on phones with a notch or home bar
-  'safe-area-inset-right': '0px', 'safe-area-inset-bottom': '0px',
+  'safe-area-inset-left': '0px', 'safe-area-inset-right': '0px', 'safe-area-inset-bottom': '0px',
+  // HA's header and bottom tab bar height
+  'header-height': '56px',
   // Core size and type tokens
   'ha-space-1': '4px', 'ha-space-2': '8px', 'ha-space-3': '12px', 'ha-space-4': '16px', 'ha-space-5': '20px', 'ha-space-6': '24px',
-  'ha-border-radius-sm': '4px', 'ha-border-radius-md': '8px', 'ha-border-radius-lg': '12px', 'ha-border-radius-xl': '16px',
+  'ha-border-radius-sm': '4px', 'ha-border-radius-md': '8px', 'ha-border-radius-lg': '12px', 'ha-border-radius-xl': '16px', 'ha-border-radius-6xl': '36px',
   'ha-border-radius-pill': '9999px',
   'ha-font-family-body': 'Roboto, Noto, sans-serif',
   'ha-font-family-code': 'monospace',

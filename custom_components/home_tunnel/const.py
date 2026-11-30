@@ -15,7 +15,7 @@ DEFAULT_API_PORT = 8099
 API_TIMEOUT_SECONDS = 10
 
 # Admin panel served from the integration's own frontend folder.
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 STATIC_URL = "/home_tunnel_static"
 PANEL_URL = "home-tunnel"
 PANEL_TITLE = "Home Tunnel"

@@ -23,6 +23,15 @@ export const pageCss = /* css */ `
 .hpk-tabwrap{display:block}
 .hpk-fab{position:fixed;right:calc(16px + ${v('safe-area-inset-right')});bottom:calc(16px + ${v('safe-area-inset-bottom')});z-index:3;display:flex;gap:${v('ha-space-2')}}
 .hpk-fab-space{height:calc(64px + ${v('safe-area-inset-bottom')})}
+/* Phones: tabs in a bar at the bottom, as HA's own tabbed pages (hass-tabs-subpage) */
+.hpk-bottombar{position:fixed;left:0;right:0;bottom:0;z-index:2;display:flex;justify-content:space-around;box-sizing:border-box;
+  padding:0 calc(16px + ${v('safe-area-inset-right')}) ${v('safe-area-inset-bottom')} calc(16px + ${v('safe-area-inset-left')});
+  background:${v('app-header-background-color')};color:${v('app-header-text-color')};border-top:1px solid ${v('divider-color')};font-size:${v('ha-font-size-s')}}
+.hpk-bottombar>button{flex:0 1 25%;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.hpk-bottombar>button:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:-2px}
+.hpk-bottomspace{height:calc(${v('header-height')} + ${v('safe-area-inset-bottom')})}
+.hpk-hasbottom .hpk-fab{bottom:calc(84px + ${v('safe-area-inset-bottom')})}
+
 `;
 
 const BACK = 'M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z';
@@ -64,11 +73,21 @@ export function backButton(onClick, label = 'Back') {
   return iconButton({ path: BACK, label, onClick });
 }
 
-// tabs({tabs: [{id, label, badge}], value, onChange}): a row of tabs, HA's ha-tab-group.
-// badge: true shows a dot (e.g. unsaved changes). Put it in page({tabs}) so it stays under
-// the header while the page scrolls.
+// tabs({tabs: [{id, label, badge, icon}], value, onChange}): a row of tabs, HA's ha-tab-group.
+// badge: true shows a dot (e.g. unsaved changes). icon: an MDI path, shown when the tabs move
+// to the bottom bar on phones. Put it in page({tabs}): it stays under the header while the
+// page scrolls, and on phones (page's `narrow`) it becomes HA's bottom tab bar.
 export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
   let current = value;
+  // page() reads this to draw the same tabs as HA's bottom bar on phones.
+  const spec = { list, label, get value() { return current; }, select: (id) => {
+    if (String(id) === String(current)) return;
+    current = id;
+    if (node.localName === 'ha-tab-group') node.active = String(id);
+    else for (const b of node.children) { const on = b.dataset.id === String(id); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+    onChange?.(id);
+  } };
+  let node;
   const content = (t) => [t.label, t.badge ? el('span', { class: 'hpk-tabdot', 'aria-label': typeof t.badge === 'string' ? t.badge : 'Changed' }) : null];
   if (hasHa('ha-tab-group') && hasHa('ha-tab-group-tab')) {
     const g = el('ha-tab-group', { 'aria-label': label || null },
@@ -85,6 +104,8 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       current = t.id;
       onChange?.(t.id);
     });
+    node = g;
+    g.hpkTabs = spec;
     return g;
   }
   const row = el('div', { class: 'hpk-tabs', role: 'tablist', 'aria-label': label || null,
@@ -95,7 +116,7 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       btns[(btns.indexOf(e.target) + d + btns.length) % btns.length]?.focus();
       e.preventDefault();
     } },
-  list.map((t) => el('button', { type: 'button', class: 'hpk-tab', role: 'tab', 'aria-selected': String(String(t.id) === String(current)),
+  list.map((t) => el('button', { type: 'button', class: 'hpk-tab', role: 'tab', 'data-id': String(t.id), 'aria-selected': String(String(t.id) === String(current)),
     tabindex: String(t.id) === String(current) ? '0' : '-1',
     onclick: (e) => {
       if (String(t.id) === String(current)) return;
@@ -103,13 +124,33 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       for (const b of row.children) { const on = b === e.currentTarget; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
       onChange?.(t.id);
     } }, content(t))));
+  node = row;
+  row.hpkTabs = spec;
   return row;
+}
+
+// HA's bottom tab bar (hass-tabs-subpage on a phone): ha-tab per tab, icon above the name.
+function bottomBar(spec) {
+  const items = spec.list.map((t) => {
+    const tab = el('ha-tab', null, t.icon ? el('ha-svg-icon', { slot: 'icon' }) : null);
+    if (t.icon) tab.firstChild.path = t.icon;
+    Object.assign(tab, { name: t.label, narrow: true, active: String(t.id) === String(spec.value),
+      badge: t.badge ? (typeof t.badge === 'string' ? t.badge : 'Changed') : undefined });
+    return el('button', { type: 'button', role: 'tab', 'aria-selected': String(tab.active), 'aria-label': t.label,
+      onclick: () => {
+        spec.select(t.id);
+        for (const b of bar.children) { const on = b === items[spec.list.indexOf(t)]; b.firstChild.active = on; b.setAttribute('aria-selected', String(on)); }
+      } }, tab);
+  });
+  const bar = el('nav', { class: 'hpk-bottombar', role: 'tablist', 'aria-label': spec.label || null }, items);
+  return bar;
 }
 
 // page({title, hass, narrow, actions, back, tabs, class}, ...content): a panel's whole page
 // with HA's header bar: the sidebar button (or a back arrow when `back` is a function),
 // the title, action buttons, an optional tab row (from tabs()) that stays under the bar,
-// and the content scrolling below.
+// and the content scrolling below. Pass HA's `narrow` (the panel's narrow property): on phones
+// the tabs then move to a bar at the bottom, as on HA's own tabbed pages.
 //
 // To re-render without losing the scroll position, keep the element and call
 //   pageEl.refresh({title, actions, back, tabs, narrow}, ...content)
@@ -132,12 +173,15 @@ export function page(opts = {}, ...content) {
       // too short and the browser clamps the scroll to the top. Put it back once drawn.
       const scroller = node.isConnected && node.scrollTarget !== window ? node.scrollTarget : null;
       const top = scroller?.scrollTop || 0;
+      const bottom = narrow && tabRow?.hpkTabs && hasHa('ha-tab');
+      node.classList.toggle('hpk-hasbottom', !!bottom);
       node.replaceChildren(...nodes(
         el('div', { slot: 'navigationIcon' }, nav),
         el('div', { slot: 'title' }, title),
         actions?.length ? el('div', { slot: 'actionItems' }, actions) : null,
-        tabRow ? el('div', { slot: 'subRow', class: 'hpk-tabwrap' }, tabRow) : null,
-        items));
+        tabRow && !bottom ? el('div', { slot: 'subRow', class: 'hpk-tabwrap' }, tabRow) : null,
+        items,
+        bottom ? [el('div', { class: 'hpk-bottomspace' }), bottomBar(tabRow.hpkTabs)] : null));
       if (top) {
         const restore = ++restoring;
         const put = () => { if (restore === restoring && scroller.scrollTop !== top) scroller.scrollTop = top; };

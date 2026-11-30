@@ -14,6 +14,7 @@ export const HA_ELEMENTS = [
   'ha-radio-group', 'ha-radio-option', 'ha-input', 'ha-textarea', 'ha-slider', 'ha-select',
   'ha-dialog', 'ha-menu-button', 'ha-top-app-bar-fixed', 'ha-chart-base',
   'ha-icon-button-arrow-prev', 'ha-tab-group', 'ha-tab-group-tab', 'ha-button-toggle-group', 'ha-tooltip', 'ha-picture-upload', 'ha-hs-color-picker',
+  'ha-control-slider', 'ha-icon-button-toggle', 'ha-dialog-footer', 'ha-tab', 'ha-svg-icon',
 ];
 
 const wait = (tags, ms) => Promise.race([
@@ -57,7 +58,7 @@ async function load(hass) {
     helpers?.importMoreInfoControl?.('light'); // HA's colour wheel comes with the light controls
   } catch { /* charts fall back */ }
   await wait(['ha-dialog', 'ha-chart-base', 'ha-menu-button', 'ha-top-app-bar-fixed', 'ha-tab-group', 'ha-tooltip',
-    'ha-icon-button-arrow-prev', 'ha-button-toggle-group', 'ha-picture-upload', 'ha-hs-color-picker'], 3000);
+    'ha-icon-button-arrow-prev', 'ha-button-toggle-group', 'ha-picture-upload', 'ha-hs-color-picker', 'ha-control-slider', 'ha-icon-button-toggle', 'ha-tab'], 3000);
   return true;
 }
 
