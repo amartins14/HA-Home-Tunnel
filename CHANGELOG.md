@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.21
+
+- The add-on no longer shows its own sidebar page. Home Tunnel is managed from the **Home Tunnel** integration panel; the add-on keeps a hidden ingress endpoint only so that panel can reach its API. (If you installed the integration, you'll now have a single Home Tunnel entry in the sidebar instead of two.)
+
 ## 0.7.20
 
 - The setup screen moves into a real Home Assistant panel. Add the **Home Tunnel** integration (Settings › Devices & services) and manage everything — status, forwarding, blocks, country rules, notifications and pairing — from the **Home Tunnel** page in the sidebar, built with Home Assistant's own controls so it follows your theme exactly. The add-on's own setup page is now a short pointer to that panel.
