@@ -23,14 +23,16 @@ export const pageCss = /* css */ `
 .hpk-tabwrap{display:block}
 .hpk-fab{position:fixed;right:calc(16px + ${v('safe-area-inset-right')});bottom:calc(16px + ${v('safe-area-inset-bottom')});z-index:3;display:flex;gap:${v('ha-space-2')}}
 .hpk-fab-space{height:calc(64px + ${v('safe-area-inset-bottom')})}
-/* Phones: tabs in a bar at the bottom, as HA's own tabbed pages (hass-tabs-subpage) */
-.hpk-bottombar{position:fixed;left:0;right:0;bottom:0;z-index:2;display:flex;justify-content:space-around;box-sizing:border-box;
-  padding:0 calc(16px + ${v('safe-area-inset-right')}) ${v('safe-area-inset-bottom')} calc(16px + ${v('safe-area-inset-left')});
-  background:${v('app-header-background-color')};color:${v('app-header-text-color')};border-top:1px solid ${v('divider-color')};font-size:${v('ha-font-size-s')}}
-.hpk-bottombar>button{flex:0 1 25%;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
-.hpk-bottombar>button:focus-visible{outline:2px solid ${v('primary-color')};outline-offset:-2px}
-.hpk-bottomspace{height:calc(${v('header-height')} + ${v('safe-area-inset-bottom')})}
-.hpk-hasbottom .hpk-fab{bottom:calc(84px + ${v('safe-area-inset-bottom')})}
+/* Tabs in the header row in place of the title, as HA's dashboards draw their view tabs (hui-root) */
+.hpk-titletabs{display:block;height:${v('header-height')};margin-inline-start:calc(-1 * ${v('ha-space-6')});line-height:normal}
+ha-top-app-bar-fixed[narrow] .hpk-titletabs{margin-inline-start:calc(-1 * ${v('ha-space-2')})}
+.hpk-titletabs>ha-tab-group{height:100%;--ha-tab-indicator-color:${v('app-header-selection-bar-color')};
+  --ha-tab-active-text-color:${v('app-header-text-color')};--ha-tab-track-color:transparent}
+.hpk-titletabs>ha-tab-group::part(nav){padding:0}
+.hpk-titletabs ha-tab-group-tab{--ha-tab-group-tab-height:${v('header-height')};height:${v('header-height')}}
+.hpk-titletabs ha-tab-group-tab::part(base){padding-top:calc((${v('header-height')} - 20px) / 2)}
+.hpk-titletabs>ha-tab-group::part(scroll-button){background:linear-gradient(90deg,${v('app-header-background-color')},transparent);z-index:1}
+.hpk-titletabs>ha-tab-group::part(scroll-button-end){background:linear-gradient(270deg,${v('app-header-background-color')},transparent)}
 
 `;
 
@@ -73,21 +75,11 @@ export function backButton(onClick, label = 'Back') {
   return iconButton({ path: BACK, label, onClick });
 }
 
-// tabs({tabs: [{id, label, badge, icon}], value, onChange}): a row of tabs, HA's ha-tab-group.
-// badge: true shows a dot (e.g. unsaved changes). icon: an MDI path, shown when the tabs move
-// to the bottom bar on phones. Put it in page({tabs}): it stays under the header while the
-// page scrolls, and on phones (page's `narrow`) it becomes HA's bottom tab bar.
+// tabs({tabs: [{id, label, badge}], value, onChange}): a row of tabs, HA's ha-tab-group.
+// badge: true shows a dot (e.g. unsaved changes). Put it in page({tabs}): inside HA the tabs
+// then sit in the header row in place of the title, as on HA's dashboards.
 export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
   let current = value;
-  // page() reads this to draw the same tabs as HA's bottom bar on phones.
-  const spec = { list, label, get value() { return current; }, select: (id) => {
-    if (String(id) === String(current)) return;
-    current = id;
-    if (node.localName === 'ha-tab-group') node.active = String(id);
-    else for (const b of node.children) { const on = b.dataset.id === String(id); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
-    onChange?.(id);
-  } };
-  let node;
   const content = (t) => [t.label, t.badge ? el('span', { class: 'hpk-tabdot', 'aria-label': typeof t.badge === 'string' ? t.badge : 'Changed' }) : null];
   if (hasHa('ha-tab-group') && hasHa('ha-tab-group-tab')) {
     const g = el('ha-tab-group', { 'aria-label': label || null },
@@ -104,8 +96,6 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       current = t.id;
       onChange?.(t.id);
     });
-    node = g;
-    g.hpkTabs = spec;
     return g;
   }
   const row = el('div', { class: 'hpk-tabs', role: 'tablist', 'aria-label': label || null,
@@ -116,7 +106,7 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       btns[(btns.indexOf(e.target) + d + btns.length) % btns.length]?.focus();
       e.preventDefault();
     } },
-  list.map((t) => el('button', { type: 'button', class: 'hpk-tab', role: 'tab', 'data-id': String(t.id), 'aria-selected': String(String(t.id) === String(current)),
+  list.map((t) => el('button', { type: 'button', class: 'hpk-tab', role: 'tab', 'aria-selected': String(String(t.id) === String(current)),
     tabindex: String(t.id) === String(current) ? '0' : '-1',
     onclick: (e) => {
       if (String(t.id) === String(current)) return;
@@ -124,33 +114,28 @@ export function tabs({ tabs: list = [], value, onChange, label = '' } = {}) {
       for (const b of row.children) { const on = b === e.currentTarget; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
       onChange?.(t.id);
     } }, content(t))));
-  node = row;
-  row.hpkTabs = spec;
   return row;
 }
 
-// HA's bottom tab bar (hass-tabs-subpage on a phone): ha-tab per tab, icon above the name.
-function bottomBar(spec) {
-  const items = spec.list.map((t) => {
-    const tab = el('ha-tab', null, t.icon ? el('ha-svg-icon', { slot: 'icon' }) : null);
-    if (t.icon) tab.firstChild.path = t.icon;
-    Object.assign(tab, { name: t.label, narrow: true, active: String(t.id) === String(spec.value),
-      badge: t.badge ? (typeof t.badge === 'string' ? t.badge : 'Changed') : undefined });
-    return el('button', { type: 'button', role: 'tab', 'aria-selected': String(tab.active), 'aria-label': t.label,
-      onclick: () => {
-        spec.select(t.id);
-        for (const b of bar.children) { const on = b === items[spec.list.indexOf(t)]; b.firstChild.active = on; b.setAttribute('aria-selected', String(on)); }
-      } }, tab);
-  });
-  const bar = el('nav', { class: 'hpk-bottombar', role: 'tablist', 'aria-label': spec.label || null }, items);
-  return bar;
+// HA's custom-panel wrapper (ha-panel-custom) pads the panel by the screen insets (the
+// notch and home bar), unless the panel was registered with handle_safe_area. HA's header
+// (ha-top-app-bar-fixed) pads by them too, so the gap was doubled on phones. HA's own panels
+// have no wrapper padding, so remove it and let the header handle the insets, as there.
+function unpadPanel(node) {
+  for (let n = node; n; n = n.parentNode || n.host) {
+    if (n.localName !== 'ha-panel-custom') continue;
+    for (const side of ['paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight']) {
+      if (n.style[side].includes('safe-area')) n.style[side] = '0px';
+    }
+    return;
+  }
 }
 
 // page({title, hass, narrow, actions, back, tabs, class}, ...content): a panel's whole page
 // with HA's header bar: the sidebar button (or a back arrow when `back` is a function),
 // the title, action buttons, an optional tab row (from tabs()) that stays under the bar,
-// and the content scrolling below. Pass HA's `narrow` (the panel's narrow property): on phones
-// the tabs then move to a bar at the bottom, as on HA's own tabbed pages.
+// and the content scrolling below. With tabs, the tabs take the title's place in the header
+// row, as HA's dashboards do (the title becomes their accessible name). Pass HA's `narrow`.
 //
 // To re-render without losing the scroll position, keep the element and call
 //   pageEl.refresh({title, actions, back, tabs, narrow}, ...content)
@@ -173,15 +158,13 @@ export function page(opts = {}, ...content) {
       // too short and the browser clamps the scroll to the top. Put it back once drawn.
       const scroller = node.isConnected && node.scrollTarget !== window ? node.scrollTarget : null;
       const top = scroller?.scrollTop || 0;
-      const bottom = narrow && tabRow?.hpkTabs && hasHa('ha-tab');
-      node.classList.toggle('hpk-hasbottom', !!bottom);
       node.replaceChildren(...nodes(
         el('div', { slot: 'navigationIcon' }, nav),
-        el('div', { slot: 'title' }, title),
+        tabRow ? el('div', { slot: 'title', class: 'hpk-titletabs' }, tabRow) : el('div', { slot: 'title' }, title),
         actions?.length ? el('div', { slot: 'actionItems' }, actions) : null,
-        tabRow && !bottom ? el('div', { slot: 'subRow', class: 'hpk-tabwrap' }, tabRow) : null,
-        items,
-        bottom ? [el('div', { class: 'hpk-bottomspace' }), bottomBar(tabRow.hpkTabs)] : null));
+        items));
+      if (tabRow && title && !tabRow.getAttribute('aria-label')) tabRow.setAttribute('aria-label', title);
+      if (node.isConnected) unpadPanel(node);
       if (top) {
         const restore = ++restoring;
         const put = () => { if (restore === restoring && scroller.scrollTop !== top) scroller.scrollTop = top; };
@@ -203,6 +186,7 @@ export function page(opts = {}, ...content) {
     if (target && target !== window) target.scrollTop = 0;
     else node.scrollIntoView?.({ block: 'start' });
   };
+  if (real) setTimeout(() => unpadPanel(node), 0); // once the app has put the page in place
   return node.refresh(opts, ...content);
 }
 

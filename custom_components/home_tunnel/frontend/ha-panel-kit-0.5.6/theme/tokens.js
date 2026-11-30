@@ -35,6 +35,8 @@ export const HA_DEFAULTS = {
   // Header, as HA's app header reads it (the sidebar colours)
   'app-header-background-color': 'var(--sidebar-background-color, var(--card-background-color, ' + LD('#ffffff', '#1c1c1c') + '))',
   'app-header-text-color': 'var(--sidebar-text-color, var(--primary-text-color, ' + LD('#141414', '#e1e1e1') + '))',
+  // The selected-tab line in the header, as HA's dashboards read it
+  'app-header-selection-bar-color': 'var(--app-header-text-color, var(--sidebar-text-color, var(--primary-text-color, ' + LD('#141414', '#e1e1e1') + ')))',
   'code-font-family': 'var(--ha-font-family-code, monospace)',
   // Cards, as ha-card reads them
   'ha-card-background': 'var(--card-background-color, ' + LD('#ffffff', '#1c1c1c') + ')',

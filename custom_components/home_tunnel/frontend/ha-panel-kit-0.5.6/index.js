@@ -44,4 +44,4 @@ export { colorDialog, kelvin2rgb, colorDialogCss } from './components/colordialo
 // All kit CSS, for adopt(shadowRoot, kitCss) in one call.
 export const kitCss = [tokens, helpCss, cardCss, layoutCss, selCss, overlayCss, dateTimeCss, colorCss, controlsCss, dialogCss, textCss, pageCss, chartCss, uploadCss, wheelCss, colorDialogCss].join('\n');
 
-export const VERSION = '0.5.5';
+export const VERSION = '0.5.6';
