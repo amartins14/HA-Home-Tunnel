@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.22
+
+- Fully removes the add-on's web UI and sidebar entry (0.7.21 kept ingress on, which still shows a panel). The add-on now has no ingress; the Home Tunnel integration panel reaches its API directly on the internal network. If you have the integration, you'll see a single Home Tunnel entry in the sidebar.
+
 ## 0.7.21
 
 - The add-on no longer shows its own sidebar page. Home Tunnel is managed from the **Home Tunnel** integration panel; the add-on keeps a hidden ingress endpoint only so that panel can reach its API. (If you installed the integration, you'll now have a single Home Tunnel entry in the sidebar instead of two.)

@@ -1,5 +1,5 @@
 name: Home Tunnel
-version: "0.7.21"
+version: "0.7.22"
 slug: home_tunnel
 description: Reach Home Assistant from anywhere through a relay you host
 homeassistant: "2026.9.0"
@@ -20,12 +20,12 @@ map:
   - type: app_config
     read_only: true
     path: /secrets
-# Ingress stays on only so the integration can reach the add-on's /api over the
-# hassio network; no sidebar panel — the UI is the Home Tunnel integration panel.
-ingress: true
-ingress_port: 8099
-ingress_panel: false
+# No ingress: the add-on serves no web UI and adds no sidebar panel. The Home
+# Tunnel integration panel reaches the add-on's /api directly on the hassio
+# network (port 8099), the same way the coordinator reaches metrics on 8100.
+ingress: false
 ports:
+  8099/tcp: null
   8100/tcp: null
 options:
   homeassistant_url: http://homeassistant:8123
