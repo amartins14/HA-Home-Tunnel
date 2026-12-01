@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.23
+
+- Fix: live camera views now play through the tunnel. A camera's live stream (MJPEG) has no set length and never ends, so the tunnel used to try to buffer the whole thing and gave up — away from home the camera pop-up showed a broken image, even though still snapshots came through. The connector now passes a live stream straight through, frame by frame, with no size cap, so it plays for as long as you keep it open. To stop long streams being cut off after about a minute, also install the matching IIS relay update (relay 0.5.6) from the relay deployment guide; until then live views work but stop after roughly a minute.
+
 ## 0.7.22
 
 - Fully removes the add-on's web UI and sidebar entry (0.7.21 kept ingress on, which still shows a panel). The add-on now has no ingress; the Home Tunnel integration panel reaches its API directly on the internal network. If you have the integration, you'll see a single Home Tunnel entry in the sidebar.

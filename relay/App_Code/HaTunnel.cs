@@ -233,7 +233,7 @@ public static class RelayPolicy
 public static class RelayBuild
 {
     // Keep this aligned with release-manifest.json when publishing a relay build.
-    public const string Version = "0.5.5";
+    public const string Version = "0.5.6";
     // Pairing actions this build supports, so the app can tell what an older relay lacks.
     public static readonly string[] Features = { "rotate", "unpair", "blocks", "refused" };
     public static bool NativeClients { get { return ConfigurationManager.AppSettings["HaTunnelNativeClientsEnabled"] == "true"; } }
@@ -333,7 +333,7 @@ public class PendingReply
     public TaskCompletionSource<Dictionary<string, object>> Completion = new TaskCompletionSource<Dictionary<string, object>>(TaskCreationOptions.RunContinuationsAsynchronously);
     public ConcurrentQueue<byte[]> Chunks = new ConcurrentQueue<byte[]>();
     public SemaphoreSlim Available = new SemaphoreSlim(0);
-    public int Sequence, Bytes;
+    public int Sequence;
     public bool Streaming, Ended;
     public Exception Failure;
     public void StreamMessage(Dictionary<string, object> msg) {
@@ -347,8 +347,10 @@ public class PendingReply
         if ((int)msg["sequence"] != Sequence) throw new InvalidDataException();
         if (kind == "http_end") { Ended = true; Chunks.Enqueue(new byte[0]); Available.Release(); return; }
         var bytes = RelayPolicy.Payload(msg["body"], RelayPolicy.HttpChunkLimit);
-        if (Bytes + bytes.Length > RelayPolicy.ResponseLimit || Chunks.Count >= 2) throw new InvalidDataException();
-        Bytes += bytes.Length; Sequence++; Chunks.Enqueue(bytes); Available.Release();
+        // Backpressure (two buffered chunks) bounds memory; an endless live stream (an MJPEG camera)
+        // is never cut off at ResponseLimit, so it plays for as long as the viewer keeps it open.
+        if (Chunks.Count >= 2) throw new InvalidDataException();
+        Sequence++; Chunks.Enqueue(bytes); Available.Release();
     }
     public void Fail(Exception error) { Failure = error; Ended = true; Completion.TrySetException(error); Available.Release(); }
     public async Task<byte[]> Next(CancellationToken cancel) {
@@ -702,6 +704,10 @@ public class HaRelay : HttpTaskAsyncHandler
                             await context.Response.OutputStream.FlushAsync(timer.Token);
                             total += chunk.Length; context.Items["HaResponseBytes"] = total;
                             await HaTunnel.Send(connector, new { type = "http_ack", id = id, sequence = sequence++ });
+                            // Idle, not absolute: a live stream keeps going while frames arrive, and a
+                            // stalled one still times out. When the viewer disconnects, the write above
+                            // throws and the connector's unacked chunk times out, closing the HA request.
+                            timer.CancelAfter(60000);
                         }
                     }
                     return;

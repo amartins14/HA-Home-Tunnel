@@ -162,5 +162,10 @@ public static class RelayTests
         Reject(()=>RelayPolicy.ValidateHeaders(new Dictionary<string,object>{{"Content-Encoding","evil"}},true),"unknown content encoding rejected");
         var aborted=new PendingReply();aborted.StreamMessage(new Dictionary<string,object>{{"type","http_start"}});aborted.Fail(new IOException());
         Reject(()=>aborted.Next(CancellationToken.None).GetAwaiter().GetResult(),"stream disconnect unblocks waiting consumer");
+        var live=new PendingReply();live.StreamMessage(new Dictionary<string,object>{{"type","http_start"}});
+        var payload=Convert.ToBase64String(new byte[RelayPolicy.HttpChunkLimit]);
+        int endlessFrames=(RelayPolicy.ResponseLimit/RelayPolicy.HttpChunkLimit)+64; // past the old 64 MB total cap
+        for(int i=0;i<endlessFrames;i++){live.StreamMessage(new Dictionary<string,object>{{"type","http_chunk"},{"sequence",i},{"body",payload}});await live.Next(CancellationToken.None);}
+        Check(live.Sequence==endlessFrames,"endless live stream is not cut off at the response-size cap");
     }
 }

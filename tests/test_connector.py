@@ -343,6 +343,56 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(local.calls[0][1]['headers']['Accept-Encoding'],'gzip')
         self.assertFalse(relay.http_acks)
 
+    async def test_live_stream_without_content_length_is_relayed_as_chunks(self):
+        # An MJPEG camera stream (multipart/x-mixed-replace) carries no Content-Length and never ends;
+        # it must be relayed chunk by chunk as frames arrive, not buffered until it fails with a 502.
+        frames = [b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + bytes([i % 256]) * 2048 for i in range(4)]
+        class AcknowledgingTunnel(FakeTunnel):
+            async def send_json(self, value):
+                await super().send_json(value)
+                if value['type'] == 'http_chunk':
+                    await relay.dispatch(json.dumps({'type':'http_ack','id':RID,'sequence':value['sequence']}))
+        tunnel = AcknowledgingTunnel()
+        local = FakeLocal(Response(blocks=frames, headers={'Content-Type':'multipart/x-mixed-replace; boundary=frame'}))
+        relay = connector.Connector(tunnel, local)
+        await relay.http(request(path='/api/camera_proxy_stream/camera.front'))
+        self.assertEqual(tunnel.sent[0]['type'], 'http_start')
+        self.assertTrue(tunnel.sent[0]['headers']['Content-Type'].startswith('multipart/x-mixed-replace'))
+        chunks = [base64.b64decode(x['body']) for x in tunnel.sent if x['type'] == 'http_chunk']
+        self.assertTrue(all(len(x) <= policy.HTTP_CHUNK for x in chunks))
+        self.assertEqual(b''.join(chunks), b''.join(frames))
+        self.assertEqual(tunnel.sent[-1]['type'], 'http_end')
+        self.assertFalse(any(x['type'] == 'http_response' for x in tunnel.sent))
+        # The request disables the session's overall timeout, so a long stream is not cut off.
+        self.assertIsNone(local.calls[0][1]['timeout'].total)
+        self.assertFalse(relay.http_acks)
+
+    async def test_live_stream_is_not_capped_at_max_response(self):
+        # A live stream keeps flowing past MAX_RESPONSE; only its idle read timeout bounds it.
+        frames = [b"x" * 2048 for _ in range(8)]
+        class AcknowledgingTunnel(FakeTunnel):
+            async def send_json(self, value):
+                await super().send_json(value)
+                if value['type'] == 'http_chunk':
+                    await relay.dispatch(json.dumps({'type':'http_ack','id':RID,'sequence':value['sequence']}))
+        tunnel = AcknowledgingTunnel()
+        local = FakeLocal(Response(blocks=frames, headers={'Content-Type':'text/event-stream'}))
+        relay = connector.Connector(tunnel, local)
+        with patch.object(connector, 'MAX_RESPONSE', 4096):
+            await relay.http(request(path='/api/stream'))
+        chunks = [base64.b64decode(x['body']) for x in tunnel.sent if x['type'] == 'http_chunk']
+        self.assertEqual(b''.join(chunks), b''.join(frames))  # all 16 KB relayed despite the 4 KB cap
+        self.assertEqual(tunnel.sent[-1]['type'], 'http_end')
+
+    async def test_response_without_content_length_is_still_buffered(self):
+        # A normal body of unknown length stays a single buffered response; only streaming content
+        # types are relayed live, so ordinary responses are unchanged.
+        local = FakeLocal(Response(blocks=[b"hello ", b"world"], headers={'Content-Type':'text/plain'}))
+        tunnel = FakeTunnel()
+        await connector.Connector(tunnel, local).http(request())
+        self.assertEqual(tunnel.sent[0]['type'], 'http_response')
+        self.assertEqual(base64.b64decode(tunnel.sent[0]['body']), b"hello world")
+
     async def test_visitor_address_reaches_home_assistant(self):
         # Off by default: Home Assistant refuses the header until it trusts this app.
         local = FakeLocal(Response())

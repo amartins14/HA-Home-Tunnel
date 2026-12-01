@@ -146,19 +146,30 @@ class Connector:
             headers = forwarded(message)
             if message["method"] in {"GET", "HEAD"} and message["path"].startswith(("/local/", "/static/", "/frontend_")):
                 headers["Accept-Encoding"] = "gzip"
-            async with self.local.request(message["method"], URL(local_url(message["path"]), encoded=True), headers=headers, data=payload(message["body"], MAX_HTTP), allow_redirects=False, auto_decompress=False) as response:
+            # A live stream (an MJPEG camera, server-sent events) carries no Content-Length and never
+            # ends. The session's overall timeout would cut it off, so this request is bounded by an
+            # idle read timeout only; it still has to connect within a fixed window.
+            timeout = aiohttp.ClientTimeout(total=None, connect=10, sock_connect=10, sock_read=30)
+            async with self.local.request(message["method"], URL(local_url(message["path"]), encoded=True), headers=headers, data=payload(message["body"], MAX_HTTP), allow_redirects=False, auto_decompress=False, timeout=timeout) as response:
                 encoding = response.headers.get("Content-Encoding", "identity").lower()
+                content_type = response.headers.get("Content-Type", "").lower()
+                has_length = "Content-Length" in response.headers
                 length = int(response.headers.get("Content-Length", "0"))
                 if response.status in {301, 302, 303, 307, 308} or encoding not in {"identity", "gzip"} or length > MAX_RESPONSE:
                     raise ProtocolError("upstream response rejected")
-                if encoding == "gzip" or length > MAX_HTTP:
+                # A body with no Content-Length and a streaming content type (an MJPEG camera, SSE) is
+                # relayed chunk by chunk as it arrives and is never capped at MAX_RESPONSE, so a live
+                # stream plays for as long as the viewer keeps it open instead of being buffered until
+                # it fails. Compressed or over-size bodies still stream through the same bounded path.
+                live_stream = not has_length and (content_type.startswith("multipart/x-mixed-replace") or content_type.startswith("text/event-stream"))
+                if encoding == "gzip" or length > MAX_HTTP or live_stream:
                     streaming = True
                     await self.send({"type":"http_start", "id":message["id"], "status":response.status, "headers":{k:v for k,v in response.headers.items() if k.lower() in RESPONSE_HEADERS}})
                     total = decoded = sequence = 0
                     inflater = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" and message["method"] != "HEAD" and response.status not in {204,304} else None
                     async for block in response.content.iter_chunked(HTTP_CHUNK):
                         total += len(block)
-                        if total > MAX_RESPONSE: raise ProtocolError("response too large")
+                        if not live_stream and total > MAX_RESPONSE: raise ProtocolError("response too large")
                         if inflater:
                             remaining = block
                             while remaining:
