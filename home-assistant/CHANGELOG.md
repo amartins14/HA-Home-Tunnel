@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.7.24
+
+- "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.
+
 ## 0.7.23
 
 - Fix: live camera views now play through the tunnel. A camera's live stream (MJPEG) has no set length and never ends, so the tunnel used to try to buffer the whole thing and gave up — away from home the camera pop-up showed a broken image, even though still snapshots came through. The connector now passes a live stream straight through, frame by frame, with no size cap, so it plays for as long as you keep it open. To stop long streams being cut off after about a minute, also install the matching IIS relay update (relay 0.5.6) from the relay deployment guide; until then live views work but stop after roughly a minute.

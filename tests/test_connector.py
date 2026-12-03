@@ -668,6 +668,39 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(kwargs["auto_decompress"])
         self.assertEqual(base64.b64decode(tunnel.sent[0]["body"]), b"abc")
 
+    async def test_completed_home_assistant_login_is_recorded_without_credentials(self):
+        flow = "0123456789abcdef0123456789abcdef"
+        agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        def body(data): return base64.b64encode(json.dumps(data).encode()).decode()
+        with tempfile.TemporaryDirectory() as temporary:
+            metrics = Metrics(Path(temporary) / "ips.json", Path(temporary) / "traffic.json")
+            with patch.object(connector, "METRICS", metrics):
+                # Start: public client id only.
+                local = FakeLocal(Response(blocks=[json.dumps({"type": "form", "flow_id": flow, "step_id": "init"}).encode()], headers={"Content-Type": "application/json"}))
+                await connector.Connector(FakeTunnel(), local).http(request(method="POST", path="/auth/login_flow", client_ip="198.51.100.2",
+                    headers={"user-agent": agent}, body=body({"client_id": "https://home-assistant.io/iOS", "handler": ["homeassistant", None]})))
+                self.assertEqual(local.calls[0][1]["headers"]["Accept-Encoding"], "identity")
+                # A wrong password answers another form: not a sign-in.
+                local = FakeLocal(Response(blocks=[json.dumps({"type": "form", "flow_id": flow, "errors": {"base": "invalid_auth"}}).encode()]))
+                await connector.Connector(FakeTunnel(), local).http(request(method="POST", path=f"/auth/login_flow/{flow}", client_ip="198.51.100.2",
+                    headers={"user-agent": agent}, body=body({"username": "someone", "password": "SUPERSECRET"})))
+                self.assertEqual(metrics.snapshot()["signins"], [])
+                # Success.
+                local = FakeLocal(Response(blocks=[json.dumps({"type": "create_entry", "flow_id": flow, "result": "AUTHCODE"}).encode()]))
+                await connector.Connector(FakeTunnel(), local).http(request(method="POST", path=f"/auth/login_flow/{flow}", client_ip="198.51.100.2",
+                    headers={"user-agent": agent}, body=body({"username": "someone", "password": "SUPERSECRET"})))
+                signins = metrics.snapshot()["signins"]
+                self.assertEqual(len(signins), 1)
+                self.assertEqual((signins[0]["ip"], signins[0]["client"], signins[0]["device"]), ("198.51.100.2", "Home Assistant app (iOS)", "Safari · iPhone"))
+                recorded = json.dumps(metrics.snapshot())
+                for secret in ("SUPERSECRET", "someone", "AUTHCODE"):
+                    self.assertNotIn(secret, recorded)
+                # Token refreshes and GETs never count.
+                local = FakeLocal(Response(blocks=[json.dumps({"type": "create_entry"}).encode()]))
+                await connector.Connector(FakeTunnel(), local).http(request(method="POST", path="/auth/token", client_ip="203.0.113.9"))
+                await connector.Connector(FakeTunnel(), local).http(request(method="GET", path=f"/auth/login_flow/{flow}", client_ip="203.0.113.9"))
+                self.assertEqual(len(metrics.snapshot()["signins"]), 1)
+
     async def test_http_job_limit_and_duplicate_ids(self):
         tunnel = FakeTunnel(); relay = connector.Connector(tunnel, None)
         blocker = asyncio.create_task(asyncio.sleep(30))

@@ -1522,24 +1522,27 @@ async def evaluate_alerts(metrics, now=None):
         alerts["offline_notified"] = False
         changed = True
     if metrics:
-        # Sign-ins from an address that never signed in before.
-        signed = {row["ip"] for row in metrics.get("caller_ips") or []
-                  if isinstance(row, dict) and row.get("status") == "authenticated" and isinstance(row.get("ip"), str)}
-        device_of = {row["ip"]: (row.get("devices") or [None])[0] for row in metrics.get("caller_ips") or []
-                     if isinstance(row, dict) and isinstance(row.get("ip"), str)}
-        known = alerts.get("signin_ips")
-        if not isinstance(known, list):
-            known = sorted(signed)  # first run: remember, don't flood
+        # New logins: Home Assistant's login screen completed through the tunnel. A signed-in app or
+        # browser reconnecting from another network only renews its token and is not a sign-in.
+        signins = [row for row in metrics.get("signins") or []
+                   if isinstance(row, dict) and type(row.get("id")) is int]
+        last = alerts.get("signin_last_id")
+        if type(last) is not int:
+            last = max((row["id"] for row in signins), default=0)  # first run: remember, don't flood
             changed = True
-        fresh = sorted(signed - set(known))
-        for ip in fresh[:5]:
-            device = device_of.get(ip)
+        fresh = sorted((row for row in signins if row["id"] > last), key=lambda row: row["id"])
+        for row in fresh[:5]:
+            what = " on ".join(part for part in (row.get("client"), row.get("device")) if isinstance(part, str)) or "an unknown device"
+            ip = row.get("ip") if isinstance(row.get("ip"), str) else "unknown"
             await notify("signin", "New Home Assistant sign-in",
-                         f"Someone signed in to Home Assistant through Home Tunnel from {ip}{f' ({device})' if isinstance(device, str) else ''}, an address not seen signing in before.")
+                         f"Someone signed in to Home Assistant through Home Tunnel: {what}, from {ip}. "
+                         "Apps and browsers that were already signed in don't trigger this.")
         if fresh:
-            known = (known + fresh)[-512:]
+            last = fresh[-1]["id"]
             changed = True
-        alerts["signin_ips"] = known
+        alerts["signin_last_id"] = last
+        if alerts.pop("signin_ips", None) is not None:
+            changed = True
         issues = [issue for issue in metrics.get("risk_issues") or [] if isinstance(issue, str)]
         if issues and now - alerts.get("attention_at", 0) > 30 * 60:
             await notify("attention", "Home Tunnel needs attention", " ".join(issues))

@@ -539,19 +539,32 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
             state = self.paired_state(directory)
             sent = []
 
+            messages = []
+
             async def notify(event, title, message, target=None, kind=None):
                 sent.append(event)
+                messages.append(message)
                 return True
-            metrics = {"caller_ips": [{"ip": "203.0.113.7", "status": "authenticated"}], "risk_issues": []}
+            metrics = {"signins": [{"id": 5, "ip": "203.0.113.7", "client": "Web browser", "device": None}],
+                       "caller_ips": [{"ip": "203.0.113.7", "status": "authenticated"}], "risk_issues": []}
             with patch.object(service, "ALERTS", state / "alerts.json"), patch.object(service, "RELAY_RELEASE", state / "release.json"), \
                     patch.object(service, "notify", notify):
+                (state / "alerts.json").write_text(json.dumps({"signin_ips": ["203.0.113.7"]}))
                 (state / "status.json").write_text(json.dumps({"connection": "disconnected", "updated_at": 1000}))
                 await service.evaluate_alerts(metrics, now=1100)
                 self.assertEqual(sent, [], "first run remembers existing sign-ins; offline not yet long enough")
+                self.assertNotIn("signin_ips", json.loads((state / "alerts.json").read_text()), "old IP list is dropped")
+                # A known app reconnecting from a new network is not a sign-in.
                 metrics["caller_ips"].append({"ip": "198.51.100.2", "status": "authenticated"})
                 await service.evaluate_alerts(metrics, now=1300)
+                self.assertEqual(sent, ["offline"])
+                # A completed login is, once.
+                metrics["signins"].append({"id": 9, "ip": "198.51.100.2", "client": "Home Assistant app (iOS)",
+                                           "device": "Home Assistant app · iOS 18"})
+                await service.evaluate_alerts(metrics, now=1305)
                 await service.evaluate_alerts(metrics, now=1310)
                 self.assertEqual(sent, ["offline", "signin"])
+                self.assertIn("Home Assistant app (iOS) on Home Assistant app · iOS 18, from 198.51.100.2", messages[-1])
                 (state / "status.json").write_text(json.dumps({"connection": "connected", "updated_at": 1400}))
                 await service.evaluate_alerts(metrics, now=1405)
                 self.assertEqual(sent, ["offline", "signin", "offline"])

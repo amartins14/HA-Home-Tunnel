@@ -94,7 +94,7 @@ const countryTag = (code) => (/^[A-Z]{2}$/.test(code || '') ? el('span', { class
 const countriesReady = (s) => !!(s?.country_db?.available || s?.geolocation_enabled);
 const NOTIFY_EVENTS = [
   ['offline', 'Tunnel offline', 'When the connector can’t reach the relay for 3 minutes, and when it’s back'],
-  ['signin', 'New sign-in', 'When someone signs in from an address that never signed in before'],
+  ['signin', 'New sign-in', 'When someone completes Home Assistant’s sign-in through the tunnel. Apps and browsers that are already signed in don’t count, whatever network they connect from'],
   ['attention', 'Needs attention', 'Bursts of denied requests, server errors or dropped audit events'],
   ['blocked', 'Address blocked', 'When automatic lockdown blocks an address'],
   ['relay_update', 'Relay update', 'When a new relay release is published'],
