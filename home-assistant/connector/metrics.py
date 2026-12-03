@@ -11,7 +11,7 @@ import time
 import logging
 from aiohttp import web
 
-VERSION = "0.7.22"
+VERSION = "0.7.24"
 PUBLIC_HEALTH_MAX_AGE = 90
 IP_HISTORY_PATH = Path("/data/state/caller-ips.json")
 IP_HISTORY_TTL = 30 * 24 * 60 * 60
@@ -28,6 +28,24 @@ LOCKDOWN_IPS = 1024
 LOGIN_ROUTES = ("/auth/login_flow", "/auth/login_flow/[flow-id]")
 DEVICES_PER_CALLER = 4
 DEVICE_LABEL = re.compile(r"\A[\w .,()/+·-]{1,60}\Z")
+SIGNIN_LIMIT = 50
+LOGIN_FLOW_TTL = 15 * 60
+LOGIN_FLOW_LIMIT = 256
+LOGIN_FLOW_ID = re.compile(r"\A[0-9A-Za-z_-]{8,64}\Z")
+# Home Assistant's own apps identify themselves with these public OAuth client ids.
+APP_CLIENTS = {"https://home-assistant.io/iOS": "Home Assistant app (iOS)",
+               "https://home-assistant.io/android": "Home Assistant app (Android)",
+               "https://home-assistant.io/macOS": "Home Assistant app (macOS)"}
+
+
+def client_label(client_id):
+    """What signed in, from the login's public OAuth client id: one of HA's apps, or a browser."""
+    if not isinstance(client_id, str) or not client_id:
+        return None
+    for prefix, label in APP_CLIENTS.items():
+        if client_id.rstrip("/").lower().startswith(prefix.lower()):
+            return label
+    return "Web browser"
 
 
 def device_label(agent):
@@ -97,6 +115,12 @@ class Metrics:
         self.country_denials = deque(maxlen=50)
         self.country_denial_counts = {}
         self.country_denied_total = 0
+        # Completed Home Assistant logins (its login screen reaching "create_entry"), newest last.
+        # An app or browser that is already signed in only renews its token and never shows up here,
+        # whatever network it connects from. Ids are epoch milliseconds so they keep increasing
+        # across restarts of this app.
+        self.signins = deque(maxlen=SIGNIN_LIMIT)
+        self.login_flows = {}
 
     @staticmethod
     def ip_value(value):
@@ -274,6 +298,30 @@ class Metrics:
         self.save_ip_history()
         return label
 
+    def login_flow_started(self, flow_id, client_id, now=None):
+        """Remember which client a Home Assistant login flow belongs to (public data only)."""
+        if not isinstance(flow_id, str) or not LOGIN_FLOW_ID.fullmatch(flow_id):
+            return
+        now = time.monotonic() if now is None else now
+        self.login_flows = {key: row for key, row in self.login_flows.items() if now - row["at"] <= LOGIN_FLOW_TTL}
+        if len(self.login_flows) >= LOGIN_FLOW_LIMIT:
+            self.login_flows.pop(min(self.login_flows, key=lambda key: self.login_flows[key]["at"]))
+        self.login_flows[flow_id] = {"at": now, "client": client_label(client_id)}
+
+    def login_completed(self, flow_id, ip, agent, now=None):
+        """Home Assistant finished a login through the tunnel: a new app or browser is now signed in."""
+        flow = self.login_flows.pop(flow_id, None) if isinstance(flow_id, str) else None
+        label = device_label(agent)
+        stamp = time.time() if now is None else now
+        last = self.signins[-1]["id"] if self.signins else 0
+        row = {"id": max(int(stamp * 1000), last + 1),
+               "at": datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
+               "ip": self.ip_value(ip) or "unknown",
+               "client": flow["client"] if flow and flow["client"] else None,
+               "device": label if label and DEVICE_LABEL.fullmatch(label) else None}
+        self.signins.append(row)
+        return row
+
     def clear_ip_history(self):
         self.ip_history.clear()
         self.save_ip_history()
@@ -388,6 +436,7 @@ class Metrics:
             "http_kib_per_second": round(self.byte_rate, 2) if healthy else 0,
             "recent_latency_ms": round(sum(e["duration_ms"] for e in recent)/len(recent), 1) if recent else 0,
             "recent_requests": recent, "recent_request_count": len(recent),
+            "signins": list(self.signins),
             "caller_ips": callers, "caller_ip_retention_days": 30, "caller_ip_history_ok": self.ip_history_ok,
             "unique_ips_15m":len(clients), "clients":clients[:100],
             "lockdown_candidates": self.lockdown_candidates(now),

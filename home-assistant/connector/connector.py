@@ -111,6 +111,38 @@ def forwarded(message):
     return headers
 
 
+LOGIN_FLOW_PATH = re.compile(r"/auth/login_flow(?:/([0-9A-Za-z_-]{8,64}))?(?:\?.*)?")
+LOGIN_OBSERVE_MAX = 16 * 1024
+
+
+def observe_login(message, step, status, body):
+    """Notice Home Assistant's login screen finishing, so a sign-in alert means a new login rather
+    than a known app reconnecting from a new network. Reads only the public client id from the
+    flow's first request and the "type" of HA's answers; never usernames, passwords, codes or the
+    authorization code HA returns."""
+    if status != 200 or len(body) > LOGIN_OBSERVE_MAX:
+        return
+    try:
+        answer = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return
+    if not isinstance(answer, dict):
+        return
+    try:
+        if step.group(1) is None:
+            request = json.loads(payload(message["body"], LOGIN_OBSERVE_MAX) or b"{}")
+            client_id = request.get("client_id") if isinstance(request, dict) else None
+            METRICS.login_flow_started(answer.get("flow_id"), client_id)
+            if answer.get("type") != "create_entry":
+                return
+        elif answer.get("type") != "create_entry":
+            return
+        METRICS.login_completed(step.group(1) or answer.get("flow_id"), message.get("client_ip", "unknown"),
+                                message["headers"].get("user-agent"))
+    except Exception:
+        LOG.warning("Could not record a Home Assistant login")
+
+
 async def refresh_country_guard():
     """Keep the country guard's policy and database current. The database parse is heavy, so it runs
     in a thread; the per-request check itself (GUARD.denied) stays a pure in-memory lookup."""
@@ -146,6 +178,9 @@ class Connector:
             headers = forwarded(message)
             if message["method"] in {"GET", "HEAD"} and message["path"].startswith(("/local/", "/static/", "/frontend_")):
                 headers["Accept-Encoding"] = "gzip"
+            login_step = LOGIN_FLOW_PATH.fullmatch(message["path"]) if message["method"] == "POST" else None
+            if login_step:
+                headers["Accept-Encoding"] = "identity"  # small JSON; keeps it readable for observe_login
             # A live stream (an MJPEG camera, server-sent events) carries no Content-Length and never
             # ends. The session's overall timeout would cut it off, so this request is bounded by an
             # idle read timeout only; it still has to connect within a fixed window.
@@ -185,6 +220,8 @@ class Connector:
                     await self.send({"type":"http_end", "id":message["id"], "sequence":sequence})
                     return
                 body = await bounded_read(response.content, MAX_HTTP)
+                if login_step:
+                    observe_login(message, login_step, response.status, body)
                 reply = {"type": "http_response", "id": message["id"], "status": response.status, "headers": {key: value for key, value in response.headers.items() if key.lower() in RESPONSE_HEADERS}, "body": base64.b64encode(body).decode()}
         except Exception:
             LOG.warning("HTTP relay failed")

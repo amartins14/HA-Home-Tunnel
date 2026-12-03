@@ -56,7 +56,7 @@ The dashboard opens from the Home Assistant sidebar and follows your Home Assist
 | **Blocking** | Block an address or range at the relay, for an hour, a day or for good. Blocked callers never reach Home Assistant. |
 | **Automatic lockdown** | Blocks an address after too many denied answers or login attempts. Home Assistant's own IP ban can't do this behind a tunnel, because every request reaches it from the app. |
 | **Country rules** | Block listed countries, or allow only the ones you list, using an offline country database: no rate limits, and no caller address leaves your home. The rule applies to everyone, signed in or not; travel mode lets a country through for a while. |
-| **Notifications** | Through Home Assistant: tunnel offline, new sign-in location, attacks, blocks, relay updates and an expiring HTTPS certificate. |
+| **Notifications** | Through Home Assistant: tunnel offline, new sign-ins (new logins, not known devices on new networks), attacks, blocks, relay updates and an expiring HTTPS certificate. |
 | **CSV export** | Callers, recent requests and traffic history. |
 | **Entities (optional)** | The Home Tunnel integration adds status, traffic and security sensors to Home Assistant. |
 

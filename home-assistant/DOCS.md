@@ -76,7 +76,7 @@ Alerts always appear in the Overview timeline. Here you choose where else they g
 | Alert | When |
 | --- | --- |
 | Tunnel offline | The connector can't reach the relay for 3 minutes, and again when it's back |
-| New sign-in | Someone signs in from an address that never signed in before |
+| New sign-in | Someone completes Home Assistant's sign-in through the tunnel (a new login). Apps and browsers that are already signed in don't trigger it when they connect from a new network |
 | Needs attention | Bursts of denied requests or server errors, or dropped audit events |
 | Address blocked | Automatic lockdown or a country rule blocks an address |
 | Relay update | A new relay release is published |
