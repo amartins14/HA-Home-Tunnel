@@ -7,24 +7,66 @@
   <meta name="ingress-base" content="__INGRESS_BASE__">
   <title>Home Tunnel</title>
   <style>
+    /* HA theme variables, with HA's own defaults for when a theme leaves one unset.
+       The script below copies the active HA theme from the parent frame under ingress. */
     :root{
-      --bg:light-dark(#fafafa,#111111);--card:light-dark(#ffffff,#1c1c1c);
-      --text:light-dark(#141414,#e1e1e1);--muted:light-dark(#5e5e5e,#9b9b9b);
-      --line:light-dark(rgba(0,0,0,.12),rgba(225,225,225,.12));--accent:#009ac7;
+      --bg:var(--primary-background-color,light-dark(#fafafa,#111111));
+      --card:var(--card-background-color,light-dark(#ffffff,#1c1c1c));
+      --text:var(--primary-text-color,light-dark(#141414,#e1e1e1));
+      --muted:var(--secondary-text-color,light-dark(#5e5e5e,#9b9b9b));
+      --line:var(--divider-color,light-dark(rgba(0,0,0,.12),rgba(225,225,225,.12)));
+      --accent:var(--primary-color,var(--ha-color-primary-40,#009ac7));
     }
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
-      font-family:-apple-system,Roboto,'Segoe UI',sans-serif;display:grid;place-items:center;padding:24px}
-    main{max-width:560px;width:100%;background:var(--card);border:1px solid var(--line);
-      border-radius:12px;padding:24px}
-    h1{font-size:20px;font-weight:500;margin:0 0 8px}
+      font-family:var(--ha-font-family-body,Roboto,Noto,sans-serif);font-size:var(--ha-font-size-m,14px);
+      display:grid;place-items:center;padding:24px}
+    main{max-width:560px;width:100%;background:var(--ha-card-background,var(--card));
+      border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--line));
+      border-radius:var(--ha-card-border-radius,var(--ha-border-radius-lg,12px));
+      box-shadow:var(--ha-card-box-shadow,none);padding:24px}
+    h1{font-size:var(--ha-font-size-xl,20px);font-weight:var(--ha-font-weight-medium,500);margin:0 0 8px}
     p{line-height:1.5;margin:0 0 12px;color:var(--text)}
-    .muted{color:var(--muted);font-size:14px}
+    .muted{color:var(--muted);font-size:var(--ha-font-size-m,14px)}
     ol{margin:0 0 12px;padding-left:20px;line-height:1.7}
-    code{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--line);
-      padding:1px 6px;border-radius:5px;font-size:.92em}
+    code{font-family:var(--code-font-family,var(--ha-font-family-code,monospace));background:var(--line);
+      padding:1px 6px;border-radius:var(--ha-border-radius-sm,4px);font-size:.92em}
     a{color:var(--accent)}
   </style>
+  <script>
+    // Follow the active HA theme: under ingress the parent frame is HA on the same origin,
+    // so copy its computed theme variables here. Re-checks so theme switches apply live.
+    (function () {
+      var NAMES = ['primary-background-color', 'card-background-color', 'primary-text-color',
+        'secondary-text-color', 'divider-color', 'primary-color', 'ha-color-primary-40',
+        'ha-font-family-body', 'ha-font-family-code', 'code-font-family', 'ha-font-size-m', 'ha-font-size-xl',
+        'ha-font-weight-medium', 'ha-card-background', 'ha-card-border-width', 'ha-card-border-color',
+        'ha-card-border-radius', 'ha-border-radius-lg', 'ha-border-radius-sm', 'ha-card-box-shadow'];
+      var last = '';
+      function sync() {
+        var parentRoot;
+        try { if (window.parent === window) return false; parentRoot = window.parent.document.documentElement; }
+        catch (e) { return false; }
+        var cs = getComputedStyle(parentRoot), root = document.documentElement, key = '';
+        NAMES.forEach(function (n) { key += n + '=' + cs.getPropertyValue('--' + n).trim() + ';'; });
+        if (key === last) return true;
+        last = key;
+        NAMES.forEach(function (n) {
+          var v = cs.getPropertyValue('--' + n).trim();
+          if (v) root.style.setProperty('--' + n, v); else root.style.removeProperty('--' + n);
+        });
+        // Light or dark defaults follow the theme's background brightness.
+        var probe = document.createElement('span');
+        probe.style.color = cs.getPropertyValue('--primary-background-color').trim() || '#fafafa';
+        document.documentElement.append(probe);
+        var c = (getComputedStyle(probe).color.match(/\d+(\.\d+)?/g) || [255, 255, 255]).map(Number);
+        probe.remove();
+        root.style.colorScheme = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] < 128 ? 'dark' : 'light';
+        return true;
+      }
+      if (sync()) setInterval(sync, 2000);
+    })();
+  </script>
 </head>
 <body>
   <main>

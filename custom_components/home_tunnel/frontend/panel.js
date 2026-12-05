@@ -4,7 +4,7 @@
 // tab by tab — Overview is live; the others are being moved over.
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
-  dropdown, numberField, textField, ask, helpLabel, toggleGroup, checkbox, iconButton,
+  dropdown, numberField, textField, ask, helpLabel, toggleGroup, checkbox, iconButton, v, rgb,
 } from './ha-panel-kit-0.5.6/index.js';
 
 // [id, label]: the tabs sit in HA's header row (as hui-root draws dashboard view tabs).
@@ -15,64 +15,67 @@ const TABS = [
   ['settings', 'Settings'],
 ];
 
-const SUPPORT_CSS = `
+// Every colour, font, size and radius below reads an HA theme variable through the kit's
+// v()/rgb(), so the panel follows the active HA theme (custom ones included) and falls back
+// to HA's own defaults where a theme leaves a variable unset. Only layout stays in px.
+const SUPPORT_CSS = /* css */ `
   .ht-wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
   .ht-cols2 { display: grid; gap: 12px; }
   @media (min-width: 1000px) { .ht-cols2 { grid-template-columns: 1fr 1fr; align-items: start; } }
-  .ht-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--divider-color); flex-wrap: wrap; }
+  .ht-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid ${v('divider-color')}; flex-wrap: wrap; }
   .ht-row:first-child { border-top: 0; }
   .ht-grow { flex: 1; min-width: 140px; }
-  .ht-sub { font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; line-height: 1.4; overflow-wrap: anywhere; }
-  .ht-sub.warn { color: var(--warning-color); }
-  .ht-sub.bad { color: var(--error-color); }
-  .ht-value { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
-  .ht-mono { font-family: var(--code-font-family, monospace); }
+  .ht-sub { font-size: ${v('ha-font-size-s')}; color: ${v('secondary-text-color')}; margin-top: 2px; line-height: 1.4; overflow-wrap: anywhere; }
+  .ht-sub.warn { color: ${v('warning-color')}; }
+  .ht-sub.bad { color: ${v('error-color')}; }
+  .ht-value { font-weight: ${v('ha-font-weight-medium')}; text-align: right; overflow-wrap: anywhere; }
+  .ht-mono { font-family: ${v('code-font-family')}; }
   .ht-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
   .ht-tile .ht-sub { margin: 0 0 4px; }
-  .ht-tile b { font-size: 22px; font-weight: 500; }
-  .ht-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; background: var(--secondary-background-color); }
-  .ht-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--disabled-color); flex: none; }
-  .ht-dot.ok { background: var(--success-color); }
-  .ht-dot.warn { background: var(--warning-color); }
-  .ht-dot.bad { background: var(--error-color); }
-  .ht-banner { margin: 0 0 12px; padding: 12px 16px; border-radius: 8px; font-size: 14px; }
-  .ht-banner.ok { background: rgba(var(--rgb-success-color), .15); }
-  .ht-banner.error { background: rgba(var(--rgb-error-color), .15); color: var(--error-color); }
-  .ht-muted { color: var(--secondary-text-color); padding: 8px 0; }
-  .ht-title { font-weight: 500; }
+  .ht-tile b { font-size: ${v('ha-font-size-xl')}; font-weight: ${v('ha-font-weight-medium')}; }
+  .ht-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: ${v('ha-border-radius-pill')}; font-size: ${v('ha-font-size-s')}; font-weight: ${v('ha-font-weight-medium')}; background: ${v('secondary-background-color')}; }
+  .ht-dot { width: 9px; height: 9px; border-radius: 50%; background: ${v('disabled-color')}; flex: none; }
+  .ht-dot.ok { background: ${v('success-color')}; }
+  .ht-dot.warn { background: ${v('warning-color')}; }
+  .ht-dot.bad { background: ${v('error-color')}; }
+  .ht-banner { margin: 0 0 12px; padding: 12px 16px; border-radius: ${v('ha-border-radius-md')}; font-size: ${v('ha-font-size-m')}; }
+  .ht-banner.ok { background: ${rgb('success', .15)}; }
+  .ht-banner.error { background: ${rgb('error', .15)}; color: ${v('error-color')}; }
+  .ht-muted { color: ${v('secondary-text-color')}; padding: 8px 0; }
+  .ht-title { font-weight: ${v('ha-font-weight-medium')}; }
   .ht-cols2 > .ht-span2 { grid-column: 1 / -1; }
   .ht-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
-  .ht-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--secondary-background-color); color: var(--secondary-text-color); }
-  .ht-chip.ok { background: rgba(var(--rgb-success-color), .15); color: var(--success-color); }
-  .ht-chip.bad { background: rgba(var(--rgb-error-color), .15); color: var(--error-color); }
-  .ht-chip.info { background: rgba(var(--rgb-primary-color), .15); color: var(--primary-color); }
-  .ht-chipx { border: 0; background: none; color: inherit; font: inherit; font-size: 14px; line-height: 1; padding: 0 0 0 4px; cursor: pointer; }
-  .ht-cc { display: inline-block; min-width: 22px; padding: 0 3px; border-radius: 4px; border: 1px solid currentColor; font-family: var(--code-font-family, monospace); font-size: 11px; font-weight: 600; text-align: center; }
-  .ht-count { font-weight: 600; margin-left: 2px; }
-  .ht-more { border-top: 1px solid var(--divider-color); }
+  .ht-chip { display: inline-flex; align-items: center; gap: 4px; font-size: ${v('ha-font-size-s')}; padding: 2px 8px; border-radius: ${v('ha-border-radius-pill')}; background: ${v('secondary-background-color')}; color: ${v('secondary-text-color')}; }
+  .ht-chip.ok { background: ${rgb('success', .15)}; color: ${v('success-color')}; }
+  .ht-chip.bad { background: ${rgb('error', .15)}; color: ${v('error-color')}; }
+  .ht-chip.info { background: ${rgb('primary', .15)}; color: ${v('primary-color')}; }
+  .ht-chipx { border: 0; background: none; color: inherit; font: inherit; font-size: ${v('ha-font-size-m')}; line-height: 1; padding: 0 0 0 4px; cursor: pointer; }
+  .ht-cc { display: inline-block; min-width: 22px; padding: 0 3px; border-radius: ${v('ha-border-radius-sm')}; border: 1px solid currentColor; font-family: ${v('code-font-family')}; font-size: ${v('ha-font-size-s')}; font-weight: ${v('ha-font-weight-bold')}; text-align: center; }
+  .ht-count { font-weight: ${v('ha-font-weight-bold')}; margin-left: 2px; }
+  .ht-more { border-top: 1px solid ${v('divider-color')}; }
   .ht-morehead { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; padding: 10px 0; cursor: pointer; }
-  .ht-caret { color: var(--secondary-text-color); }
+  .ht-caret { color: ${v('secondary-text-color')}; }
   .ht-morebody { padding: 0 0 10px; }
-  .ht-link { color: var(--primary-color); text-decoration: none; }
+  .ht-link { color: ${v('primary-color')}; text-decoration: none; }
   .ht-toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
   .ht-toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .ht-rownowrap { flex-wrap: nowrap; }
   .ht-side { display: flex; align-items: center; gap: 8px; flex: none; }
   .ht-path { overflow-wrap: anywhere; }
-  .ht-method { font-family: var(--code-font-family, monospace); font-size: 11px; font-weight: 600; min-width: 48px; text-align: center; }
-  .ht-foot { padding: 12px 0 0; color: var(--secondary-text-color); font-size: 13px; }
+  .ht-method { font-family: ${v('code-font-family')}; font-size: ${v('ha-font-size-s')}; font-weight: ${v('ha-font-weight-bold')}; min-width: 48px; text-align: center; }
+  .ht-foot { padding: 12px 0 0; color: ${v('secondary-text-color')}; font-size: ${v('ha-font-size-s')}; }
   .ht-clickable { cursor: pointer; }
-  .ht-clickable:hover { background: var(--secondary-background-color); border-radius: 8px; }
-  .ht-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; justify-content: flex-end; z-index: 10; }
-  .ht-slide { background: var(--card-background-color); width: min(460px, 100%); height: 100%; overflow-y: auto; box-shadow: -2px 0 12px rgba(0,0,0,.2); }
-  .ht-slide-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--divider-color); position: sticky; top: 0; background: var(--card-background-color); }
+  .ht-clickable:hover { background: ${v('secondary-background-color')}; border-radius: ${v('ha-border-radius-md')}; }
+  .ht-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .32); backdrop-filter: var(--ha-dialog-scrim-backdrop-filter, brightness(68%)); display: flex; justify-content: flex-end; z-index: 10; }
+  .ht-slide { background: ${v('card-background-color')}; width: min(460px, 100%); height: 100%; overflow-y: auto; box-shadow: -2px 0 12px rgba(0,0,0,.2); }
+  .ht-slide-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid ${v('divider-color')}; position: sticky; top: 0; background: ${v('card-background-color')}; }
   .ht-slide-body { padding: 8px 16px 24px; }
   .ht-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; padding: 12px 0; }
-  .ht-kv .ht-title.bad { color: var(--error-color); }
-  .ht-kv .ht-title.warn { color: var(--warning-color); }
-  .ht-group { padding: 14px 0 4px; font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; color: var(--secondary-text-color); border-top: 1px solid var(--divider-color); margin-top: 8px; }
-  .ht-code { display: block; margin: 8px 0; padding: 12px; border-radius: 8px; background: var(--secondary-background-color); font-family: var(--code-font-family, monospace); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
-  .ht-notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--divider-color); }
+  .ht-kv .ht-title.bad { color: ${v('error-color')}; }
+  .ht-kv .ht-title.warn { color: ${v('warning-color')}; }
+  .ht-group { padding: 14px 0 4px; font-size: ${v('ha-font-size-s')}; font-weight: ${v('ha-font-weight-medium')}; text-transform: uppercase; letter-spacing: .05em; color: ${v('secondary-text-color')}; border-top: 1px solid ${v('divider-color')}; margin-top: 8px; }
+  .ht-code { display: block; margin: 8px 0; padding: 12px; border-radius: ${v('ha-border-radius-md')}; background: ${v('secondary-background-color')}; font-family: ${v('code-font-family')}; font-size: ${v('ha-font-size-s')}; overflow-wrap: anywhere; user-select: all; }
+  .ht-notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid ${v('divider-color')}; }
   .ht-notice:first-child { border-top: 0; }
 `;
 
