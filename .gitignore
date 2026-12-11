@@ -22,3 +22,14 @@ obj/
 TestResults/
 artifacts/
 custom_components/home_tunnel/frontend/_harness.html
+
+# Local secrets and relay state (real file names use hyphens)
+.env
+.env.*
+tunnel-keys.json
+tunnel-token.txt
+tunnel-token.next
+metrics-token.txt
+App_Data/
+_ha-secrets/
+*.pubxml
