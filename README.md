@@ -71,7 +71,7 @@ The dashboard opens from the Home Assistant sidebar and follows your Home Assist
 **Set it up**
 
 1. **Install the app.** Use the button above, or in Home Assistant go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/amartins14/HA-Home-Tunnel`. Install **Home Tunnel** and start it.
-2. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root. See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
+2. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root, then copy `web.config.example` to `web.config` (the ZIP never contains a `web.config`, so an update can't overwrite yours). See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
 3. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, copy `web.config.example` to `web.config` in the relay, then paste the `web.config` line it gives you into it, then enter the relay's address.
 4. **Turn on forwarding** once the connector shows as connected, then sign in to Home Assistant from outside your network to check it works.
 
