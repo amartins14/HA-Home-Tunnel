@@ -1,9 +1,10 @@
 """Thin client for the add-on's setup/management API (service.py, port 8099).
 
-The panel's websocket commands proxy through here. The add-on accepts the same
-bearer metrics token on /api that the coordinator already uses for /metrics; the
-ingress-only path on 8099 is unchanged. Only the calls in ALLOWED_API_CALLS are
-permitted, so the admin-only panel can't be turned into an open proxy.
+The panel's websocket commands proxy through here. Port 8099 accepts only the
+bearer metrics token that the coordinator already uses for /metrics; the add-on has
+no ingress and trusts no network peer without that token. Only the calls in
+ALLOWED_API_CALLS are permitted, so the admin-only panel can't be turned into an
+open proxy.
 """
 from __future__ import annotations
 

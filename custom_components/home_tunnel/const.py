@@ -9,8 +9,8 @@ DEFAULT_PORT = 8100
 UPDATE_INTERVAL = timedelta(seconds=15)
 TIMEOUT_SECONDS = 5
 
-# The setup/management API lives in service.py on 8099 (ingress-only by default; the
-# integration reaches it with the same metrics token once the add-on accepts it there).
+# The setup/management API lives in service.py on 8099. It has no ingress and accepts
+# only the same Bearer metrics token the integration already holds for port 8100.
 DEFAULT_API_PORT = 8099
 API_TIMEOUT_SECONDS = 10
 

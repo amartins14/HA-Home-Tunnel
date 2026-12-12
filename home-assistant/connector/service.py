@@ -1,8 +1,7 @@
-"""Home Assistant ingress setup UI and connector process supervisor."""
+"""Home Tunnel management API (port 8099, metrics-token only) and connector process supervisor."""
 import asyncio
 import hashlib
 import hmac
-import html
 import ipaddress
 import json
 import logging
@@ -43,7 +42,6 @@ METRICS_TOKEN = Path("/secrets/metrics-token.txt")
 METRICS_TOKEN_STATE = STATE / "metrics-token.txt"
 RELAY_RELEASE = STATE / "relay-release.json"
 RELAY_VERSION = STATE / "relay-version.json"
-SETUP_PAGE = Path("/app/setup.html")
 APP_CONFIG = Path("/app/app-config.yaml")
 METRICS_URL = "http://127.0.0.1:8100/metrics"
 METRICS_CLEAR_IPS_URL = "http://127.0.0.1:8100/ip-history/clear"
@@ -330,17 +328,13 @@ def public_urls(value):
     return origin, f"wss://{authority}" + (f":{port}" if not default_port else "") + "/_connect.ashx"
 
 
-def ingress_only(request):
-    return request.remote == "172.30.32.2"
-
-
 def valid_api_token(request):
     """True for an /api request that carries the add-on's metrics token.
 
-    This lets the Home Assistant integration (the admin panel's WebSocket proxy) reach
-    the same setup API the ingress page uses, over the token link it already holds. The
-    ingress-only check is unchanged; this is an additional, /api-scoped allowance, so a
-    request still needs either the Supervisor ingress proxy or a valid token.
+    This is the only way into port 8099: the Home Assistant integration (the admin
+    panel's WebSocket proxy) presents 'Authorization: Bearer <64-hex metrics token>'.
+    There is no ingress and no network peer is trusted without the token, including the
+    Supervisor address.
     """
     if not request.path.startswith("/api/"):
         return False
@@ -354,24 +348,10 @@ def valid_api_token(request):
 
 
 @web.middleware
-async def restrict_to_ingress(request, handler):
-    if not (ingress_only(request) or valid_api_token(request)):
+async def require_api_token(request, handler):
+    if not valid_api_token(request):
         raise web.HTTPForbidden()
     return await handler(request)
-
-
-async def setup_page(request):
-    try:
-        page = SETUP_PAGE.read_text(encoding="utf-8")
-    except OSError:
-        raise web.HTTPServiceUnavailable(text="Setup UI is unavailable")
-    ingress_path = request.headers.get("X-Ingress-Path", "").rstrip("/")
-    page = page.replace("__INGRESS_BASE__", html.escape(ingress_path, quote=True))
-    return web.Response(text=page, content_type="text/html", charset="utf-8", headers={
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
-    })
 
 
 async def status(request):
@@ -1690,8 +1670,7 @@ async def history(request):
 
 
 def make_app():
-    app = web.Application(middlewares=[restrict_to_ingress], client_max_size=4096)
-    app.router.add_get("/", setup_page)
+    app = web.Application(middlewares=[require_api_token], client_max_size=4096)
     app.router.add_get("/api/status", status)
     app.router.add_get("/api/telemetry", telemetry)
     app.router.add_post("/api/caller-ips/clear", clear_caller_ips)
@@ -1728,7 +1707,7 @@ async def main():
                          asyncio.create_task(release_checker()), asyncio.create_task(relay_version_checker()),
                          asyncio.create_task(watcher()), asyncio.create_task(certificate_checker()),
                          asyncio.create_task(country_db_updater())])
-    LOG.info("Home Tunnel setup UI is available through Home Assistant ingress")
+    LOG.info("Home Tunnel management API is listening on port 8099 (metrics token required)")
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, stop.set)
