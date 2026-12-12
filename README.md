@@ -72,7 +72,7 @@ The dashboard opens from the Home Assistant sidebar and follows your Home Assist
 
 1. **Install the app.** Use the button above, or in Home Assistant go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/amartins14/HA-Home-Tunnel`. Install **Home Tunnel** and start it.
 2. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root. See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
-3. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, paste the `web.config` line it gives you into the relay, then enter the relay's address.
+3. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, copy `web.config.example` to `web.config` in the relay, then paste the `web.config` line it gives you into it, then enter the relay's address.
 4. **Turn on forwarding** once the connector shows as connected, then sign in to Home Assistant from outside your network to check it works.
 
 The app's **Documentation** tab in Home Assistant walks through every screen.
@@ -80,7 +80,7 @@ The app's **Documentation** tab in Home Assistant walks through every screen.
 ## Updating
 
 - **App:** Home Assistant offers updates under **Settings → Updates**, like any other app.
-- **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Copy the new `App_Code` files over the old ones and leave `web.config` and `App_Data` alone. See [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay).
+- **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Follow [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): it replaces the code and static files and keeps your `web.config` and `App_Data`.
 
 ## Optional: sensors in Home Assistant
 
