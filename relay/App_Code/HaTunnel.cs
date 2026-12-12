@@ -233,7 +233,7 @@ public static class RelayPolicy
 public static class RelayBuild
 {
     // Keep this aligned with release-manifest.json when publishing a relay build.
-    public const string Version = "0.5.6";
+    public const string Version = "0.5.7";
     // Pairing actions this build supports, so the app can tell what an older relay lacks.
     public static readonly string[] Features = { "rotate", "unpair", "blocks", "refused" };
     public static bool NativeClients { get { return ConfigurationManager.AppSettings["HaTunnelNativeClientsEnabled"] == "true"; } }
@@ -438,6 +438,17 @@ public static class HaTunnel
         peer.Socket.Abort();
         Trace.TraceInformation("HA relay connector disconnected");
     }
+    // ws_open frame for the connector. client_ip is sent only when the socket address parses as an IP (the same
+    // rule as http frames); a raw or "unknown" value would fail the connector's strict parser and drop the tunnel.
+    public static Dictionary<string, object> WsOpenFrame(string id, string path, Dictionary<string, string> headers, string userHostAddress, bool nativeClient)
+    {
+        var frame = new Dictionary<string, object> { { "type", "ws_open" }, { "id", id }, { "path", path }, { "headers", headers } };
+        System.Net.IPAddress visitor;
+        if (System.Net.IPAddress.TryParse(userHostAddress, out visitor)) frame["client_ip"] = visitor.ToString();
+        if (nativeClient) frame["native_client"] = true;
+        return frame;
+    }
+
     public static async Task Send(ConnectorPeer peer, object message)
     {
         if (peer == null || peer.Lifetime.IsCancellationRequested) throw new IOException();
@@ -644,10 +655,7 @@ public class HaRelay : HttpTaskAsyncHandler
                         var browser = new BrowserPeer { Socket = ws.WebSocket, Connector = connector };
                         HaTunnel.Browsers[id] = browser;
                         try {
-                            if (nativeClient)
-                                await HaTunnel.Send(connector, new { type = "ws_open", id = id, path = path, headers = headers, client_ip = ip, native_client = true });
-                            else
-                                await HaTunnel.Send(connector, new { type = "ws_open", id = id, path = path, headers = headers, client_ip = ip });
+                            await HaTunnel.Send(connector, HaTunnel.WsOpenFrame(id, path, headers, context.Request.UserHostAddress, nativeClient));
                             if (await Task.WhenAny(browser.Ready.Task, Task.Delay(15000, connector.Lifetime.Token)) != browser.Ready.Task || !await browser.Ready.Task) throw new IOException();
                             var started = DateTime.UtcNow;
                             while (!connector.Lifetime.IsCancellationRequested && (DateTime.UtcNow - started).TotalMinutes < 30) {

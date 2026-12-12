@@ -56,6 +56,11 @@ public static class RelayTests
         Check(!RelayPolicy.GoodOrigin(null) && !RelayPolicy.GoodOrigin("") && !RelayPolicy.GoodOrigin("https://tunnel.example.test.evil") && RelayPolicy.GoodOrigin("https://tunnel.example.test"), "exact configured origin required; empty origin fails closed");
         Check(!RelayPolicy.GoodWebSocketOrigin(null, false, "/api/websocket") && RelayPolicy.GoodWebSocketOrigin(null, true, "/api/websocket"), "native core sockets require explicit opt-in");
         Check(RelayPolicy.GoodWebSocketOrigin(RelayPolicy.Origin, false, "/api/websocket") && RelayPolicy.GoodWebSocketOrigin(RelayPolicy.Origin, true, "/api/websocket"), "browser origin works in both modes");
+        var wsHeaders = new Dictionary<string, string>();
+        Check((string)HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, "203.0.113.9", false)["client_ip"] == "203.0.113.9", "ws_open carries a valid IPv4 client_ip");
+        Check((string)HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, "2001:0db8:0000:0000:0000:0000:0000:0001", false)["client_ip"] == "2001:db8::1", "ws_open normalises an IPv6 client_ip");
+        foreach (var bad in new[] { null, "", "unknown", "not-an-ip", "1.2.3.4.5" }) Check(!HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, bad, false).ContainsKey("client_ip") && !HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, bad, true).ContainsKey("client_ip"), "ws_open omits client_ip for " + (bad ?? "null"));
+        Check(!HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, "203.0.113.9", false).ContainsKey("native_client") && (bool)HaTunnel.WsOpenFrame("i", "/api/websocket", wsHeaders, "203.0.113.9", true)["native_client"], "ws_open marks only native clients");
         string ingressToken = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v";
         Check(RelayPolicy.AllowedWebSocketPath("/api/websocket"), "HA core WebSocket remains allowed");
         Check(RelayPolicy.AllowedWebSocketPath("/api/hassio_ingress/" + ingressToken + "/api/?EIO=4&transport=websocket"), "HA ingress API WebSocket is allowed");
