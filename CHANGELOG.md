@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## Unreleased
+
+- Relay 0.5.7 (development build): a setup code can pair the relay only once. A paired relay now refuses every new pairing attempt, whatever hash sits in `web.config`. When pairing finishes, the relay records a fingerprint of the setup hash it used (never the hash itself) and keeps that record across an unpair and IIS restarts. To pair again after unpairing, you need a newly generated setup code. Before this, anyone who could read `web.config` could use the old hash to pair their own connector after an unpair. A relay paired before 0.5.7 keeps working after the update. When you unpair it, it retires whatever setup hash is in `web.config` at that moment. The relay deployment guide now explains how to blank `HaTunnelBootstrapCodeHash` once pairing finishes, and how to update or roll back without bringing back an old hash. The app is unchanged and already generates a fresh code each time.
+
 ## 0.7.24
 
 - "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.
