@@ -397,12 +397,16 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data, {"targets": ["persistent_notification", "notify.mobile_app_phone"], "error": None})
 
     def test_supervisor_token_is_taken_out_of_the_environment(self):
-        with patch.dict(os.environ, {"HOME_TUNNEL_SUPERVISOR_TOKEN": "secret", "SUPERVISOR_TOKEN": "x"}):
+        # ctypes.CDLL(None) only works on POSIX, so stand in for libc: the test then runs on Windows too
+        # and never marks the test process itself non-dumpable.
+        self.addCleanup(setattr, service, "SUPERVISOR_TOKEN", "")
+        with patch.dict(os.environ, {"HOME_TUNNEL_SUPERVISOR_TOKEN": "secret", "SUPERVISOR_TOKEN": "x"}), \
+                patch("ctypes.CDLL") as libc:
             service.take_supervisor_token()
             self.assertEqual(service.SUPERVISOR_TOKEN, "secret")
             self.assertNotIn("HOME_TUNNEL_SUPERVISOR_TOKEN", os.environ)
             self.assertNotIn("SUPERVISOR_TOKEN", os.environ)
-        service.SUPERVISOR_TOKEN = ""
+        libc.return_value.prctl.assert_called_once_with(4, 0, 0, 0, 0)
 
     def test_connector_environment_never_gets_the_supervisor_token(self):
         source = (ROOT / "home-assistant" / "connector" / "service.py").read_text()
