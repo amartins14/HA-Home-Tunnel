@@ -40,9 +40,9 @@ The relay is not a login system. Home Assistant's own sign-in, MFA and user perm
 
 | Overview | Activity | Security |
 | --- | --- | --- |
-| <img src="docs/images/overview.jpg" alt="Overview: tunnel status with a 24-hour uptime strip, forwarding switch, latest block and the timeline" width="280"> | <img src="docs/images/activity.jpg" alt="Activity: one list of callers, requests and refused WebSockets, with one status per caller" width="280"> | <img src="docs/images/security.jpg" alt="Security: blocked addresses, the country rule and automatic lockdown" width="280"> |
+| <img src="docs/images/overview.jpg" alt="Overview: tunnel status, forwarding switch, public URL, versions and live traffic" width="280"> | <img src="docs/images/activity.jpg" alt="Activity: callers with their devices and sign-in status, plus requests and blocked lists" width="280"> | <img src="docs/images/security.jpg" alt="Security: blocked addresses, automatic lockdown, automatically blocked addresses and the country rule" width="280"> |
 
-The dashboard opens from the Home Assistant sidebar and follows your Home Assistant theme.
+The dashboard comes with the Home Tunnel integration, opens from the Home Assistant sidebar for administrators, and follows your Home Assistant theme.
 
 ## Features
 
@@ -58,7 +58,7 @@ The dashboard opens from the Home Assistant sidebar and follows your Home Assist
 | **Country rules** | Block listed countries, or allow only the ones you list, using an offline country database: no rate limits, and no caller address leaves your home. The rule applies to everyone, signed in or not; travel mode lets a country through for a while. |
 | **Notifications** | Through Home Assistant: tunnel offline, new sign-ins (new logins, not known devices on new networks), attacks, blocks, relay updates and an expiring HTTPS certificate. |
 | **CSV export** | Callers, recent requests and traffic history. |
-| **Entities (optional)** | The Home Tunnel integration adds status, traffic and security sensors to Home Assistant. |
+| **Entities** | The Home Tunnel integration also adds status, traffic and security sensors to Home Assistant. |
 
 ## Get started
 
@@ -70,24 +70,28 @@ The dashboard opens from the Home Assistant sidebar and follows your Home Assist
 
 **Set it up**
 
-1. **Install the app.** Use the button above, or in Home Assistant go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/amartins14/HA-Home-Tunnel`. Install **Home Tunnel** and start it.
-2. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root. See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
-3. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, paste the `web.config` line it gives you into the relay, then enter the relay's address.
-4. **Turn on forwarding** once the connector shows as connected, then sign in to Home Assistant from outside your network to check it works.
+Home Tunnel has two parts inside Home Assistant, and you need both: the **app** runs the tunnel, and the **integration** gives you the dashboard (the app has no web page of its own).
+
+1. **Install the app.** Use the button above, or in Home Assistant go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/amartins14/HA-Home-Tunnel`. Install **Home Tunnel**.
+2. **Give the app a token.** On the app's **Configuration** tab, set `metrics_token` to 64 lowercase hexadecimal characters (for example the output of `openssl rand -hex 32`), save, and start the app. The integration uses this token to reach the app; treat it like a password.
+3. **Install the integration.** Use the HACS button below to add this repository as a custom repository (category *Integration*), install **Home Tunnel** and restart Home Assistant. Then go to **Settings → Devices & services → Add integration → Home Tunnel** and enter the app's hostname (shown on the app's **Info** tab), port `8100` and the same token. **Home Tunnel** now appears in the sidebar.
+
+   [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=amartins14&repository=HA-Home-Tunnel&category=integration)
+   [![Open your Home Assistant instance and start setting up Home Tunnel.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_tunnel)
+4. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root. See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
+5. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, paste the `web.config` line it gives you into the relay, then enter the relay's address.
+6. **Turn on forwarding** once the connector shows as connected, then sign in to Home Assistant from outside your network to check it works.
 
 The app's **Documentation** tab in Home Assistant walks through every screen.
 
 ## Updating
 
-- **App:** Home Assistant offers updates under **Settings → Updates**, like any other app.
+- **App and integration:** Home Assistant offers app updates under **Settings → Updates**, and HACS offers integration updates. Both share one version number; update them together.
 - **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Copy the new `App_Code` files over the old ones and leave `web.config` and `App_Data` alone. See [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay).
 
-## Optional: sensors in Home Assistant
+## Sensors in Home Assistant
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=amartins14&repository=HA-Home-Tunnel&category=integration)
-[![Open your Home Assistant instance and start setting up Home Tunnel.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_tunnel)
-
-The **Home Tunnel** integration reads the app's private metrics and creates status, traffic, latency and security-review sensors. Install it through HACS as a custom repository, set a `metrics_token` in the app's **Configuration** tab, then add the integration with the app's hostname, port `8100` and that token. The dashboard doesn't need it.
+Besides the dashboard, the integration creates status, traffic, latency and security-review sensors you can use in automations and cards.
 
 ## Security at a glance
 
@@ -117,7 +121,7 @@ Read [SECURITY.md](docs/SECURITY.md) before you expose Home Assistant.
 | --- | --- |
 | `home-assistant/` | The Home Assistant app: setup service, dashboard and connector |
 | `relay/` | The IIS relay: ASP.NET handlers and `web.config` |
-| `custom_components/home_tunnel/` | Optional integration that adds sensors |
+| `custom_components/home_tunnel/` | The integration: the dashboard panel and sensors |
 | `tests/` | Python checks for the app and C# checks for the relay |
 | `docs/` | Guides and images |
 | `tools/rotate_key.py` | Legacy manual key tool; the dashboard rotates keys now |

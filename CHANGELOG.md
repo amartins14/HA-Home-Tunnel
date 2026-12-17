@@ -2,6 +2,11 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## Unreleased
+
+- Fix: the Home Tunnel integration's setup and reconfigure forms now show their labels and error messages. The integration shipped only `strings.json`, which Home Assistant doesn't read for custom integrations, so the forms showed bare field names; it now includes `translations/en.json`.
+- Documentation: the integration is now described as required. The app has had no web page of its own since 0.7.22, so the integration's sidebar panel is the only dashboard, and it needs `metrics_token` set in the app. README, the app's Documentation tab and the guides walk through installing both. New screenshots are taken from the integration panel.
+
 ## 0.7.24
 
 - "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.

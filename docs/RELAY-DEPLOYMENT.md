@@ -2,11 +2,11 @@
 
 1. Create a dedicated IIS site with a dedicated hostname and valid TLS certificate. Enable WebSocket Protocol, ASP.NET 4.8, and IIS URL Rewrite.
 2. Deploy the contents of `relay/` as the site application root. The app pool needs persistent write access to the site's private `App_Data` directory. Do not publish that directory.
-3. Start Home Tunnel in HA and generate a setup code in its ingress UI. Replace the blank `HaTunnelBootstrapCodeHash` setting in the existing `<appSettings>` section of `web.config` with the displayed line. Keep the hash private; it acts as a setup credential.
+3. Start Home Tunnel in HA and generate a setup code in the **Home Tunnel** dashboard (provided by the Home Tunnel integration; see the README). Replace the blank `HaTunnelBootstrapCodeHash` setting in the existing `<appSettings>` section of `web.config` with the displayed line. Keep the hash private; it acts as a setup credential.
 4. Keep the supplied `robots.txt` crawlable and the `X-Robots-Tag` IIS response header in place. Google must be able to crawl a response to read its `noindex` instruction. This keeps crawled pages out of search results; these are crawler instructions, not access control.
 5. Confirm that `_connect.ashx` and `/_pair.ashx` are reachable over HTTPS and that WebSocket upgrade works through IIS and every upstream proxy. Do not publish `App_Data` or source-control/deployment metadata.
-6. In the HA app, enter the IIS site's public HTTPS URL and start pairing. The relay proves its identity and HA proves the matching one-time code with HMAC challenge-response; neither side sends the code. They derive a unique permanent connector key, which is stored in private app data. Pairing is one-time and forwarding remains disabled.
-7. Wait for the connector to report connected. Enable forwarding from the Home Tunnel app UI only after the public endpoint and HA login have been reviewed.
+6. In the Home Tunnel dashboard, enter the IIS site's public HTTPS URL and start pairing. The relay proves its identity and HA proves the matching one-time code with HMAC challenge-response; neither side sends the code. They derive a unique permanent connector key, which is stored in private app data. Pairing is one-time and forwarding remains disabled.
+7. Wait for the connector to report connected. Enable forwarding from the Home Tunnel dashboard only after the public endpoint and HA login have been reviewed.
 
 ## Updating the IIS relay
 
