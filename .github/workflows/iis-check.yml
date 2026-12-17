@@ -1,0 +1,98 @@
+name: IIS relay check
+
+# Clean IIS install, pairing and rollback, on a fresh Windows runner. This is the
+# stable-release gate from CONTRIBUTING.md; it never touches a real relay host.
+on:
+  workflow_dispatch:
+    inputs:
+      rollback_ref:
+        description: Tag or commit whose relay to roll back to
+        default: v0.7.24
+  pull_request:
+    paths:
+      - relay/**
+      - tools/ci/iis_e2e.py
+      - .github/workflows/iis-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  iis:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ROLLBACK_REF: ${{ github.event.inputs.rollback_ref || 'v0.7.24' }}
+      RELAY_URL: https://localhost
+      SITE: C:\home-tunnel-relay
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Install Python dependencies (the runner's preinstalled Python)
+        run: |
+          python --version
+          python -m pip install -r requirements-test.txt
+      - name: Install IIS, WebSockets, ASP.NET 4.8 and URL Rewrite
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-WindowsFeature Web-Server, Web-WebSockets, Web-Asp-Net45, Web-Mgmt-Console | Out-Null
+          choco install urlrewrite -y --no-progress | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'URL Rewrite install failed' }
+      - name: Create a clean HTTPS site and deploy the candidate relay
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          $root = New-Object System.Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+          $root.Open('ReadWrite'); $root.Add($cert); $root.Close()
+          $pem = Join-Path $env:RUNNER_TEMP 'relay-ca.pem'
+          "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks') + "`n-----END CERTIFICATE-----" | Set-Content -Path $pem -Encoding ascii
+          "SSL_CERT_FILE=$pem" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Path $env:SITE | Out-Null
+          Copy-Item -Path 'relay\*' -Destination $env:SITE -Recurse
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:SITE 'App_Data') | Out-Null
+          New-WebAppPool -Name HomeTunnel | Out-Null
+          Set-ItemProperty IIS:\AppPools\HomeTunnel -Name managedRuntimeVersion -Value v4.0
+          & icacls (Join-Path $env:SITE 'App_Data') /grant 'IIS AppPool\HomeTunnel:(OI)(CI)M' | Out-Null
+          Stop-Website -Name 'Default Web Site'
+          New-Website -Name HomeTunnel -PhysicalPath $env:SITE -ApplicationPool HomeTunnel -Port 443 -Ssl | Out-Null
+          (Get-WebBinding -Name HomeTunnel -Protocol https).AddSslCertificate($cert.Thumbprint, 'my')
+          Start-Website -Name HomeTunnel
+      - name: Pair with the clean relay
+        run: python tools/ci/iis_e2e.py pair --site "${{ env.SITE }}" --url "${{ env.RELAY_URL }}"
+      - name: Check the candidate relay
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content 'relay/App_Code/HaTunnel.cs' -Raw), 'public const string Version = "([^"]+)";').Groups[1].Value
+          python tools/ci/iis_e2e.py check --url $env:RELAY_URL --expect-version $version
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate relay check failed' }
+          "CANDIDATE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Roll back to the previous relay, keeping web.config and App_Data
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Join-Path $env:RUNNER_TEMP 'rollback'
+          git archive --format=zip -o "$old.zip" $env:ROLLBACK_REF relay
+          if ($LASTEXITCODE -ne 0) { throw "Could not export the relay at $env:ROLLBACK_REF" }
+          Expand-Archive "$old.zip" -DestinationPath $old
+          Get-ChildItem (Join-Path $old 'relay') | Where-Object { $_.Name -notin @('web.config', 'App_Data') } |
+            ForEach-Object { Copy-Item $_.FullName -Destination $env:SITE -Recurse -Force }
+          $version = [regex]::Match((Get-Content (Join-Path $old 'relay/App_Code/HaTunnel.cs') -Raw), 'public const string Version = "([^"]+)";').Groups[1].Value
+          python tools/ci/iis_e2e.py check --url $env:RELAY_URL --expect-version $version
+          if ($LASTEXITCODE -ne 0) { throw "Rolled-back relay $version check failed" }
+      - name: Roll forward to the candidate again
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem 'relay' | Where-Object { $_.Name -notin @('web.config', 'App_Data') } |
+            ForEach-Object { Copy-Item $_.FullName -Destination $env:SITE -Recurse -Force }
+          python tools/ci/iis_e2e.py check --url $env:RELAY_URL --expect-version $env:CANDIDATE_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Roll-forward check failed' }
+      - name: Show the relay's event log on failure
+        if: failure()
+        shell: powershell
+        run: Get-EventLog -LogName Application -Newest 30 -ErrorAction SilentlyContinue | Format-List TimeGenerated, Source, Message

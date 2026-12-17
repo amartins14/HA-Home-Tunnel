@@ -72,6 +72,15 @@ are explicitly marked as unsuitable for production. Stable releases remain a
 separate, deliberate step after all stable-release checks above pass; do not move
 the development manifest to a stable version before then.
 
+The **IIS relay check** workflow (`.github/workflows/iis-check.yml`) covers the
+clean-host part on a fresh Windows runner: it installs IIS with WebSockets, ASP.NET 4.8
+and URL Rewrite, deploys the relay to a new HTTPS site, pairs with it using the app's own
+pairing code, forwards a request through a stand-in connector, then rolls back to the
+previous relay (keeping `web.config` and `App_Data`) and forward again, checking that
+pairing survives each step. It runs on pull requests that touch the relay and can be
+started by hand with another rollback tag. It does not replace checking the production
+host after you deploy there.
+
 Pushing a stable `v*` tag runs the same verification and creates a **draft** GitHub
 Release with the relay ZIP and matching changelog section. Keep that release in
 draft until a clean IIS deployment, pairing, and rollback have been verified and
