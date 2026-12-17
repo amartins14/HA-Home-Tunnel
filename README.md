@@ -86,7 +86,7 @@ The app's **Documentation** tab in Home Assistant walks through every screen.
 
 ## Updating
 
-- **App and integration:** Home Assistant offers app updates under **Settings → Updates**, and HACS offers integration updates. Both share one version number; update them together.
+- **App and integration:** Home Assistant offers app updates under **Settings → Updates**, and HACS offers integration updates. Update them together.
 - **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Copy the new `App_Code` files over the old ones and leave `web.config` and `App_Data` alone. See [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay).
 
 ## Sensors in Home Assistant

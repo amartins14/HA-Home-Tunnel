@@ -4,13 +4,12 @@ Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. R
 
 ## 0.8.0
 
-The app, the integration and the IIS relay now share one version number, so 0.8.0 of each belong together. (Before this they were app 0.7.24, integration 0.3.2 and relay 0.5.6.)
+Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5.6, so there is nothing to update on the relay host.
 
 - **Install both parts.** The app runs the tunnel; the **Home Tunnel integration** (from this repository, through HACS) is the dashboard. Set `metrics_token` in the app's Configuration tab and use the same token when you add the integration. The README and the app's Documentation tab walk through it.
 - **Security: the app's management API now accepts only the token.** Port 8099 used to also trust requests from the Supervisor's address; it now refuses anything without the `metrics_token`, and the leftover setup page from before 0.7.20 is removed. If your dashboard stops loading after updating, check that the integration has the same token as the app (use **Reconfigure** on the integration).
-- The dashboard's **Overview** gets back what the old add-on page had: the 24-hour uptime strip, the latest block (select it to open **Security**), traffic charts over 1, 6 or 24 hours with a CSV export (select a number to chart it), and the timeline of sign-ins, blocks and outages.
-- Fix: the integration's setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
-- Relay 0.8.0 is relay 0.5.6 with only its version number changed, so updating it is optional. The dashboard will offer it.
+- Integration 0.4.0: the dashboard's **Overview** gets back what the old add-on page had: the 24-hour uptime strip, the latest block (select it to open **Security**), traffic charts over 1, 6 or 24 hours with a CSV export (select a number to chart it), and the timeline of sign-ins, blocks and outages.
+- Integration 0.4.0, fix: the setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
 
 ## 0.7.24
 
