@@ -40,7 +40,7 @@ The relay is not a login system. Home Assistant's own sign-in, MFA and user perm
 
 | Overview | Activity | Security |
 | --- | --- | --- |
-| <img src="docs/images/overview.jpg" alt="Overview: tunnel status, forwarding switch, public URL, versions and live traffic" width="280"> | <img src="docs/images/activity.jpg" alt="Activity: callers with their devices and sign-in status, plus requests and blocked lists" width="280"> | <img src="docs/images/security.jpg" alt="Security: blocked addresses, automatic lockdown, automatically blocked addresses and the country rule" width="280"> |
+| <img src="docs/images/overview.jpg" alt="Overview: tunnel status with a 24-hour uptime strip, forwarding switch, latest block, a traffic chart and the timeline" width="280"> | <img src="docs/images/activity.jpg" alt="Activity: callers with their devices and sign-in status, plus requests and blocked lists" width="280"> | <img src="docs/images/security.jpg" alt="Security: blocked addresses, automatic lockdown, automatically blocked addresses and the country rule" width="280"> |
 
 The dashboard comes with the Home Tunnel integration, opens from the Home Assistant sidebar for administrators, and follows your Home Assistant theme.
 

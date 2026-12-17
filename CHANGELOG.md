@@ -8,6 +8,7 @@ Home Tunnel 1.0. The app, the integration and the IIS relay now share one versio
 
 - **Install both parts.** The app runs the tunnel; the **Home Tunnel integration** (from this repository, through HACS) is the dashboard. Set `metrics_token` in the app's Configuration tab and use the same token when you add the integration. The README and the app's Documentation tab walk through it.
 - **Security: the app's management API now accepts only the token.** Port 8099 used to also trust requests from the Supervisor's address; it now refuses anything without the `metrics_token`, and the leftover setup page from before 0.7.20 is removed. If your dashboard stops loading after updating, check that the integration has the same token as the app (use **Reconfigure** on the integration).
+- The dashboard's **Overview** gets back what the old add-on page had: the 24-hour uptime strip, the latest block (select it to open **Security**), traffic charts over 1, 6 or 24 hours with a CSV export (select a number to chart it), and the timeline of sign-ins, blocks and outages.
 - Fix: the integration's setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
 - Relay 1.0.0 is relay 0.5.6 with only its version number changed, so updating it is optional. The dashboard will offer it.
 
