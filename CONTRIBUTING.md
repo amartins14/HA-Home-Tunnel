@@ -44,6 +44,14 @@ keys, metrics tokens, cookies, signed URLs, or unredacted logs in a change.
 
 ## Release scope
 
+Since 1.0.0 the app, the integration and the relay share one version number.
+Bump all of them together, even when only one part changed: `home-assistant/config.yaml`,
+`home-assistant/connector/metrics.py`, `custom_components/home_tunnel/manifest.json`,
+`custom_components/home_tunnel/const.py`, `relay/App_Code/HaTunnel.cs` and
+`release-manifest.json` (`latest_relay_version`, plus the new version in
+`compatible_home_tunnel_versions`), with a matching section in both changelogs.
+`tests/test_versions.py` fails if any of them disagree.
+
 Keep `home-assistant/CHANGELOG.md` current alongside the repository changelog.
 Supervisor reads the file inside the app folder when it shows update notes; a
 root-only changelog is not displayed in the app update dialog.

@@ -2,10 +2,14 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
-## Unreleased
+## 1.0.0
 
-- Fix: the Home Tunnel integration's setup and reconfigure forms now show their labels and error messages. The integration shipped only `strings.json`, which Home Assistant doesn't read for custom integrations, so the forms showed bare field names; it now includes `translations/en.json`.
-- Documentation: the integration is now described as required. The app has had no web page of its own since 0.7.22, so the integration's sidebar panel is the only dashboard, and it needs `metrics_token` set in the app. README, the app's Documentation tab and the guides walk through installing both. New screenshots are taken from the integration panel.
+Home Tunnel 1.0. The app, the integration and the IIS relay now share one version number, so 1.0.0 of each belong together.
+
+- **Install both parts.** The app runs the tunnel; the **Home Tunnel integration** (from this repository, through HACS) is the dashboard. Set `metrics_token` in the app's Configuration tab and use the same token when you add the integration. The README and the app's Documentation tab walk through it.
+- **Security: the app's management API now accepts only the token.** Port 8099 used to also trust requests from the Supervisor's address; it now refuses anything without the `metrics_token`, and the leftover setup page from before 0.7.20 is removed. If your dashboard stops loading after updating, check that the integration has the same token as the app (use **Reconfigure** on the integration).
+- Fix: the integration's setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
+- Relay 1.0.0 is relay 0.5.6 with only its version number changed, so updating it is optional. The dashboard will offer it.
 
 ## 0.7.24
 
