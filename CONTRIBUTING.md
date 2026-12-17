@@ -44,7 +44,7 @@ keys, metrics tokens, cookies, signed URLs, or unredacted logs in a change.
 
 ## Release scope
 
-Since 1.0.0 the app, the integration and the relay share one version number.
+Since 0.8.0 the app, the integration and the relay share one version number.
 Bump all of them together, even when only one part changed: `home-assistant/config.yaml`,
 `home-assistant/connector/metrics.py`, `custom_components/home_tunnel/manifest.json`,
 `custom_components/home_tunnel/const.py`, `relay/App_Code/HaTunnel.cs` and
