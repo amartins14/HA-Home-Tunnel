@@ -41,6 +41,8 @@ flowchart LR
 
 One task in the connector writes to the relay. Heartbeats, refusals and close notices go ahead of page data. A request or browser socket whose message isn't written within 10 seconds ends on its own; the tunnel closes only when the connection breaks, no heartbeat is answered for 45 seconds (or nothing at all arrives for about 30), a frame is invalid, or audit storage fails.
 
+In the other direction, the connector's receive loop never waits for Home Assistant. Each WebSocket to Home Assistant has its own ordered queue and a single sender, up to 16 MiB per socket and 32 MiB in total; tiny messages count as 256 bytes, and a socket with nothing waiting always gets its message accepted. A socket that goes over its limit, or takes more than 10 seconds for one message, is cut on its own and the relay gets one `ws_close`. When the shared limit is reached, the socket with the most queued is cut. A `ws_close` from the relay goes through the same queue, so it applies after the data sent before it, and the socket then has 10 seconds in total to deliver and close. Closing sockets don't count towards the 8 open ones, but at most 8 may be closing: beyond that the oldest is cut.
+
 **Setup service** (`home-assistant/connector/service.py`): serves the management API the dashboard uses (port 8099 on the private app network; every request needs the `metrics_token` as a bearer token, and no address is trusted without it) and supervises the connector process. The app has no web page of its own. Background tasks:
 
 - pairing, finalizing, and finishing interrupted key rotations;

@@ -40,6 +40,12 @@ HEARTBEAT_INTERVAL = 5
 PONG_TIMEOUT = 45
 SEND_TIMEOUT = 10
 MAX_NOTICES = 1024
+# Messages from browsers waiting for Home Assistant. The first limit is above MAX_WS's ceiling, and tiny
+# messages count as LOCAL_MIN_COST so that a flood of empty ones is bounded too.
+LOCAL_QUEUE_LIMIT, LOCAL_QUEUE_TOTAL, LOCAL_MIN_COST = 16 * 1024 * 1024, 32 * 1024 * 1024, 256
+LOCAL_SEND_TIMEOUT, LOCAL_CLOSE_TIMEOUT = 10, 5
+MAX_CLOSING = 8  # sockets that may still be closing, on top of MAX_WEBSOCKETS open ones
+MAX_SESSIONS = 32  # every WebSocket task, including ones already cancelled that haven't ended yet
 RELAY_CONNECT_TIMEOUT = 5  # leaves time for the last address that worked
 RETRY_FIRST, RETRY_MAX = 2, 8
 
@@ -264,6 +270,40 @@ class Frame:
                 self.done.set_exception(error)
 
 
+class LocalSocket:
+    """One browser's WebSocket to Home Assistant, with the messages waiting for it in order.
+
+    `job` is its websocket() task, which owns `sender`, the only task that sends to the socket."""
+    def __init__(self, connection_id, socket, job):
+        self.id, self.socket, self.job = connection_id, socket, job
+        self.sender = None
+        self.waiting = deque()  # (kind, data, cost); None means close. The first one may be being sent.
+        self.queued = 0
+        self.wake = asyncio.Event()
+        self.deadline = None  # timer that runs once the browser closed the socket
+        self.ended = False  # given up: nothing more is delivered
+
+    def put(self, item):
+        self.waiting.append(item)
+        self.queued += item[2] if item else 0
+        self.wake.set()
+
+    def sent(self):
+        if self.waiting:  # empty when the session was dropped during the send
+            self.queued -= self.waiting.popleft()[2]
+
+    def drop(self):
+        self.waiting.clear()
+        self.queued = 0
+
+    def abort(self):
+        """Cut the connection if it was given up or Home Assistant isn't reading. Closing a transport
+        waits for its unsent data, so a stuck one would stay open for as long as the other end likes."""
+        transport = getattr(getattr(self.socket, "_writer", None), "transport", None)
+        if transport is not None and (self.ended or transport.get_write_buffer_size()):
+            transport.abort()
+
+
 async def relay_accepts_key(addresses):
     """Whether the relay at these addresses knows this connector's key."""
     try:
@@ -286,7 +326,8 @@ class Connector:
     def __init__(self, tunnel, local, on_answer=None):
         self.tunnel, self.local = tunnel, local
         self.on_answer = on_answer  # called once, at the relay's first pong
-        self.sockets, self.jobs = {}, {}
+        self.sockets, self.jobs = {}, {}  # sockets: the open LocalSocket of each id
+        self.closing = {}  # id -> LocalSocket (None if it never connected), oldest first, until its job ends
         # One task writes to the relay: notices (heartbeats, refusals, aborts, closes) before data.
         self.notices, self.data = deque(), deque()
         self.writer = None
@@ -460,41 +501,145 @@ class Connector:
             if not frame.written:
                 self.refuse(message, 502)
 
+    @property
+    def local_queued(self):
+        return sum(session.queued for session in self.sessions())
+
+    def sessions(self):
+        return [*self.sockets.values(), *(session for session in self.closing.values() if session)]
+
+    def enqueue(self, session, kind, data):
+        """Queue a browser's message for Home Assistant, without waiting. A socket with nothing waiting
+        always gets its message accepted; when the shared limit is reached, the one with the most
+        waiting ends, so a slow socket can't use up the space of one that keeps up."""
+        cost = max(len(data), LOCAL_MIN_COST)
+        if session.queued and session.queued + cost > LOCAL_QUEUE_LIMIT:
+            LOG.warning("Browser socket queue full; closing only its session")
+            self.end(session)
+            return
+        while self.local_queued + cost > LOCAL_QUEUE_TOTAL:
+            holders = [other for other in self.sessions() if other.queued]
+            if not holders:
+                break
+            largest = max(holders, key=lambda other: other.queued + (cost if other is session else 0))
+            LOG.warning("Browser socket queues full; closing only the largest session")
+            self.end(largest)
+            if largest is session:
+                return
+        session.put((kind, data, cost))
+
+    async def deliver(self, session):
+        """The only sender of one Home Assistant socket: its messages in order, then the close."""
+        try:
+            while True:
+                while not session.waiting:
+                    session.wake.clear()
+                    await session.wake.wait()
+                if session.waiting[0] is None:
+                    await session.socket.close()  # bounded by session.deadline
+                    return
+                kind, data, _ = session.waiting[0]
+                async with asyncio.timeout(LOCAL_SEND_TIMEOUT):
+                    if kind == "binary":
+                        await session.socket.send_bytes(data)
+                    else:
+                        await session.socket.send_str(data.decode())
+                session.sent()  # it stays counted until here
+                await asyncio.sleep(0)  # a send that needn't wait doesn't yield; a long queue has to
+        except Exception:
+            LOG.info("Browser socket unavailable; closing only its session")
+            self.end(session)
+
+    def end(self, session):
+        """Give up on one session: drop its queue at once and have its job cut the connection."""
+        if not session.ended:
+            session.ended = True
+            session.drop()
+            self.retire(session.id, session)
+            session.job.cancel()
+
+    def retire(self, connection_id, session):
+        """Stop counting a session as open. It ignores later frames and has a bounded time to close."""
+        self.sockets.pop(connection_id, None)
+        if connection_id not in self.closing:
+            self.closing[connection_id] = session
+            closing = [other for other in self.closing.values() if other and not other.ended]
+            if len(closing) > MAX_CLOSING:
+                self.end(closing[0])
+
+    def close_socket(self, connection_id):
+        """The browser closed its socket: deliver what it sent before that, then close."""
+        session = self.sockets.get(connection_id)
+        if session:
+            session.put(None)
+            session.deadline = asyncio.get_running_loop().call_later(LOCAL_SEND_TIMEOUT, self.end, session)
+            self.retire(connection_id, session)
+        elif connection_id not in self.closing and self.jobs.get(connection_id, ("",))[0] == "ws_open":
+            self.retire(connection_id, None)  # still connecting
+            self.jobs[connection_id][1].cancel()
+
+    async def finish(self, session):
+        """Close a session's socket. However this ends, no sender, queued bytes or connection is left."""
+        try:
+            if session.deadline and not session.ended and not self.stopped:
+                await asyncio.wait([session.sender])
+        finally:
+            self.retire(session.id, session)
+            if session.deadline:
+                session.deadline.cancel()
+            session.drop()
+            session.sender.cancel()
+            session.abort()
+            try:
+                await asyncio.wait([session.sender])
+                # After an abort this only releases the connection, which needs no waiting.
+                async with asyncio.timeout(0 if session.ended else LOCAL_CLOSE_TIMEOUT):
+                    await session.socket.close()
+            except Exception:
+                LOG.info("Browser socket did not close in time")
+            finally:
+                session.abort()
+
     async def websocket(self, message):
         connection_id = message["id"]
+        session = None
         # The relay sends the browser's address with every socket; its User-Agent says what device it is.
         if "client_ip" in message:
             METRICS.observe_device(message["client_ip"], message["headers"].get("user-agent"))
         try:
             async with asyncio.timeout(10):
                 socket = await self.local.ws_connect(URL(local_url(message["path"]), encoded=True), headers=forwarded(message), max_msg_size=MAX_WS, heartbeat=30, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5))
-            async with socket:
-                auth_observed = False
-                self.sockets[connection_id] = socket
-                await self.send({"type": "ws_ready", "id": connection_id})
-                async for frame in socket:
-                    if frame.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
-                        data = frame.data.encode() if isinstance(frame.data, str) else frame.data
-                        if len(data) > MAX_WS:
-                            raise ProtocolError("WebSocket response too large")
-                        # Display HA's existing authentication result, never inspect credentials.
-                        if not auth_observed and frame.type == aiohttp.WSMsgType.TEXT and len(data) < 4096:
-                            try:
-                                result = json.loads(frame.data)
-                            except (ValueError, TypeError):
-                                result = None
-                            if isinstance(result, dict) and result.get("type") == "auth_ok":
-                                auth_observed = True
-                                METRICS.authenticated(connection_id, message.get("client_ip", "unknown"))
-                        await self.send({"type": "ws_data", "id": connection_id, "kind": "text" if frame.type == aiohttp.WSMsgType.TEXT else "binary", "data": base64.b64encode(data).decode()})
-                    elif frame.type == aiohttp.WSMsgType.ERROR:
-                        raise ProtocolError("WebSocket failed")
+            auth_observed = False
+            session = LocalSocket(connection_id, socket, asyncio.current_task())
+            session.sender = asyncio.create_task(self.deliver(session))
+            self.sockets[connection_id] = session
+            await self.send({"type": "ws_ready", "id": connection_id})
+            async for frame in socket:
+                if frame.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                    data = frame.data.encode() if isinstance(frame.data, str) else frame.data
+                    if len(data) > MAX_WS:
+                        raise ProtocolError("WebSocket response too large")
+                    # Display HA's existing authentication result, never inspect credentials.
+                    if not auth_observed and frame.type == aiohttp.WSMsgType.TEXT and len(data) < 4096:
+                        try:
+                            result = json.loads(frame.data)
+                        except (ValueError, TypeError):
+                            result = None
+                        if isinstance(result, dict) and result.get("type") == "auth_ok":
+                            auth_observed = True
+                            METRICS.authenticated(connection_id, message.get("client_ip", "unknown"))
+                    if session.deadline:
+                        continue  # the browser is gone; keep reading so that Home Assistant can too
+                    await self.send({"type": "ws_data", "id": connection_id, "kind": "text" if frame.type == aiohttp.WSMsgType.TEXT else "binary", "data": base64.b64encode(data).decode()})
+                elif frame.type == aiohttp.WSMsgType.ERROR:
+                    raise ProtocolError("WebSocket failed")
         except Exception:
             LOG.warning("WebSocket relay closed")
         finally:
             METRICS.closed(connection_id)
-            self.sockets.pop(connection_id, None)
             self.post({"type": "ws_close", "id": connection_id})
+            if session:
+                await self.finish(session)
 
     def spawn(self, message, coroutine):
         request_id = message["id"]
@@ -505,6 +650,7 @@ class Connector:
         self.jobs[request_id] = (message["type"], task)
         def done(task):
             self.jobs.pop(request_id, None)
+            self.closing.pop(request_id, None)
             # One request's failure is never a reason to drop the tunnel for everyone.
             if not task.cancelled() and task.exception():
                 LOG.warning("Relay task ended (%s)", type(task.exception()).__name__)
@@ -552,9 +698,12 @@ class Connector:
                     METRICS.country_denied(message.get("client_ip"), code, message.get("path"))
                     self.refuse(message, 403)
                     return
-            count = sum(job_kind == kind for job_kind, _ in self.jobs.values())
-            maximum = MAX_HTTP_JOBS if kind == "http" else MAX_WEBSOCKETS
-            if count >= maximum:
+            jobs = [job_id for job_id, (job_kind, _) in self.jobs.items() if job_kind == kind]
+            if kind == "http":
+                full = len(jobs) >= MAX_HTTP_JOBS
+            else:  # a reloaded page opens its sockets while the old ones may still be closing
+                full = sum(job_id not in self.closing for job_id in jobs) >= MAX_WEBSOCKETS or len(jobs) >= MAX_SESSIONS
+            if full:
                 self.refuse(message, 503)
                 return
             self.spawn(message, self.http(message) if kind == "http" else self.websocket(message))
@@ -564,28 +713,14 @@ class Connector:
             if self.on_answer:
                 self.on_answer()
                 self.on_answer = None
-        elif kind in {"ws_data", "ws_close"}:
-            socket = self.sockets.get(message["id"])
-            if socket is None:
-                return
-            # Validate data before isolating transport failures, so malformed protocol
-            # still fails closed. A stale browser frame is only a socket failure.
-            data = payload(message["data"], MAX_WS) if kind == "ws_data" else None
-            text = data.decode() if kind == "ws_data" and message["kind"] != "binary" else None
-            try:
-                async with asyncio.timeout(10):
-                    if kind == "ws_close":
-                        await socket.close()
-                    elif message["kind"] == "binary":
-                        await socket.send_bytes(data)
-                    else:
-                        await socket.send_str(text)
-            except (aiohttp.ClientError, ConnectionError, RuntimeError, TimeoutError):
-                LOG.info("Browser socket unavailable; closing only its session")
-                job = self.jobs.get(message["id"])
-                if job:
-                    job[1].cancel()
-                self.sockets.pop(message["id"], None)
+        elif kind == "ws_close":
+            self.close_socket(message["id"])
+        elif kind == "ws_data":
+            # parse() has validated the data, so malformed protocol still fails closed. From here on a
+            # problem only concerns this one socket, and the receive loop never waits for it.
+            session = self.sockets.get(message["id"])
+            if session:
+                self.enqueue(session, message["kind"], payload(message["data"], MAX_WS))
 
     async def heartbeat(self):
         while True:
