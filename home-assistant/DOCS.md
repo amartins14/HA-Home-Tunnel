@@ -24,6 +24,8 @@ Then open the dashboard. Until it is paired, **Overview** shows three steps:
 
 The app and relay prove to each other that they know the code, without sending it, and agree a permanent connector key. Pairing retries until it works or the code expires after 24 hours. If the relay rejects the hash, check the `web.config` line and the address.
 
+Once pairing has finished and the connector shows **Connected**, blank the `HaTunnelBootstrapCodeHash` value in the relay's `web.config` again. The relay restarts and the connector reconnects on its own. From relay 0.5.7 a used hash can never pair again, so pairing again later needs a new setup code.
+
 When the connector shows **Connected**, turn on **Forwarding**. Then sign in from a phone on mobile data to check it works.
 
 ## Overview
@@ -181,7 +183,7 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 ## Troubleshooting
 
 - **Connector offline:** check the relay address opens in a browser, the IIS site has WebSockets on, and its app pool can write to `App_Data`.
-- **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code. Paste it again, or make a new code.
+- **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code, the relay is still paired, or (relay 0.5.7 and newer) that hash already completed an earlier pairing. Paste the line again, or make a new code.
 - **Public check failing:** the relay answers, but requests aren't coming back through this tunnel. Usually a proxy or CDN in front of IIS, or a second relay worker. The app reconnects on its own.
 - **An app's web UI doesn't load through the tunnel:** check **Activity → Refused**. Home Assistant's own WebSocket and any WebSocket inside an app web UI are allowed (relay 0.5.1 or newer; older relays only allow Zigbee2MQTT's). Everything else is refused; these rules are fixed in the relay and app.
 - **A data-heavy page (like the add-on store) shows "Connection lost":** update to app 0.7.9 and relay 0.5.4. Older versions cut off WebSocket messages over 1 MB, and the catalogue reply is several MB.

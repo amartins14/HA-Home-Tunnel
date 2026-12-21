@@ -53,7 +53,7 @@ It holds the Home Assistant API token (from `homeassistant_api`) for notificatio
 1. The app creates a 256-bit setup code. You put `sha256(code)` in the relay's `web.config`.
 2. The app sends a nonce and its origin; the relay answers with its own nonce and an HMAC proving it knows the hash.
 3. The app checks that proof, sends its own, and both sides derive the connector key. The relay stores only a hash of it.
-4. The app finalizes; from then on the relay refuses new pairings until it is unpaired.
+4. The app finalizes; from then on the relay refuses new pairings until it is unpaired. From relay 0.5.7, finalizing also records a fingerprint of the setup hash as used. That record survives unpairing, so pairing again needs a newly generated code.
 
 The code itself is never sent. Rotation asks the relay for a new key, which works alongside the old one until the app confirms it; the relay then drops the connector so it reconnects with the new key.
 
