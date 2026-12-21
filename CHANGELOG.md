@@ -2,6 +2,14 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.10.1
+
+Home Tunnel app 0.10.1. The IIS relay (0.5.8) and the integration (0.6.0) are unchanged.
+
+- Fix: one slow page or live connection no longer drops the tunnel for everyone. When the relay didn't take a message within 10 seconds, the app used to close the whole tunnel. Now only the affected request or browser connection ends, and the tunnel stays up through a short pause (tested with 13 seconds).
+- The app's heartbeats go ahead of waiting page data, so a busy tunnel isn't mistaken for a broken one. The tunnel still closes when the connection breaks, when the relay stops answering (after 30 to 45 seconds), when a message is invalid, or when the audit log can't be written.
+- Fix: the app no longer cancels a response that hasn't started or has already ended. The relay answers that by dropping the tunnel.
+
 ## 0.10.0
 
 Home Tunnel app 0.10.0, with integration 0.6.0. The IIS relay is unchanged at 0.5.8.
