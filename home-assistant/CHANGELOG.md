@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.7
+
+Home Tunnel app 0.8.7, with integration 0.4.3. The IIS relay is unchanged at 0.5.8. Update the integration in HACS and restart Home Assistant to get this fix; the app itself behaves as before.
+
+- Fix: a new install can add the Home Tunnel integration before the app is paired, so you can pair from its panel. Adding it used to fail with "Cannot reach the Home Tunnel metrics endpoint", and after unpairing, the dashboard would not load again once Home Assistant restarted. Until pairing, the status sensor reads `not_paired` and the other sensors are unknown. This needs the integration's metrics port left at `8100`.
+
 ## 0.8.6
 
 Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.

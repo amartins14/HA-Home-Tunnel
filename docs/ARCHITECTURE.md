@@ -48,6 +48,8 @@ It holds the Home Assistant API token (from `homeassistant_api`) for notificatio
 
 **Integration** (`custom_components/home_tunnel/`): required. Its panel is the only UI. It registers the admin-only **Home Tunnel** sidebar panel, whose WebSocket commands it proxies to the setup service's API (only an allow-listed set of calls), and polls the metrics endpoint for sensors and binary sensors.
 
+**Before pairing** there is no connector, so nothing listens on port 8100. When the integration's metrics port is 8100 and it can't be connected to, the setup forms and the coordinator ask the setup service (`GET :8099/api/status`, same bearer token) instead. A 403 means the token is wrong. `paired: false` lets the entry be added and loaded, so the panel is there to pair from: the status sensor reads `not_paired` and every other entity is unknown. A paired app, or one that doesn't answer on 8099, is a connection failure as usual. The next poll after pairing picks up the connector's metrics without a reload.
+
 ## Pairing
 
 1. The app creates a 256-bit setup code. You put `sha256(code)` in the relay's `web.config`.
