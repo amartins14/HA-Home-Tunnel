@@ -11,7 +11,7 @@ import time
 import logging
 from aiohttp import web
 
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 PUBLIC_HEALTH_MAX_AGE = 90
 IP_HISTORY_PATH = Path("/data/state/caller-ips.json")
 IP_HISTORY_TTL = 30 * 24 * 60 * 60
@@ -20,7 +20,7 @@ TRAFFIC_HISTORY_PATH = Path("/data/state/traffic-history.json")
 TRAFFIC_MINUTES = 24 * 60
 TRAFFIC_SAVE_INTERVAL = 300
 # One row per minute: minute (epoch // 60), requests, response bytes, latency sum (ms),
-# latency samples, denied (401/403), server errors (5xx), new HA sign-ins.
+# latency samples, denied (401/403), server errors (5xx), new HA sign-ins (completed logins, not reconnecting sessions).
 TRAFFIC_FIELDS = ("minute", "requests", "bytes", "latency_sum", "latency_count", "denied", "errors", "signins")
 LOCKDOWN_WINDOW = 600
 LOCKDOWN_REPORT_MIN = 3
@@ -320,6 +320,7 @@ class Metrics:
                "client": flow["client"] if flow and flow["client"] else None,
                "device": label if label and DEVICE_LABEL.fullmatch(label) else None}
         self.signins.append(row)
+        self.traffic_row()[7] += 1
         return row
 
     def clear_ip_history(self):
@@ -342,7 +343,6 @@ class Metrics:
         self.sessions[connection_id] = {"ip":ip, "authenticated_at":datetime.now(timezone.utc).isoformat()}
         # The device was recorded when its socket opened; keep that address's history current.
         self.observe_ip(ip, authenticated=True)
-        self.traffic_row()[7] += 1
 
     def closed(self, connection_id):
         self.sessions.pop(connection_id, None)

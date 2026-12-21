@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.9.3
+
+Home Tunnel app 0.9.3. The integration stays at 0.5.0 and the IIS relay at 0.5.8.
+
+- Fix: the **signins** column in the traffic CSV export now counts new logins, the same as the "New sign-in" alert. It used to count every signed-in connection, so an app or browser reconnecting added one each time. Minutes recorded before the update keep their old, higher counts until they age out of the 24-hour history.
+
 ## 0.9.2
 
 - run integration tests and import all integration entry modules.

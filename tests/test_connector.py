@@ -685,12 +685,14 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await connector.Connector(FakeTunnel(), local).http(request(method="POST", path=f"/auth/login_flow/{flow}", client_ip="198.51.100.2",
                     headers={"user-agent": agent}, body=body({"username": "someone", "password": "SUPERSECRET"})))
                 self.assertEqual(metrics.snapshot()["signins"], [])
+                self.assertEqual(sum(row[7] for row in metrics.traffic), 0)
                 # Success.
                 local = FakeLocal(Response(blocks=[json.dumps({"type": "create_entry", "flow_id": flow, "result": "AUTHCODE"}).encode()]))
                 await connector.Connector(FakeTunnel(), local).http(request(method="POST", path=f"/auth/login_flow/{flow}", client_ip="198.51.100.2",
                     headers={"user-agent": agent}, body=body({"username": "someone", "password": "SUPERSECRET"})))
                 signins = metrics.snapshot()["signins"]
                 self.assertEqual(len(signins), 1)
+                self.assertEqual(sum(row[7] for row in metrics.traffic), 1)
                 self.assertEqual((signins[0]["ip"], signins[0]["client"], signins[0]["device"]), ("198.51.100.2", "Home Assistant app (iOS)", "Safari · iPhone"))
                 recorded = json.dumps(metrics.snapshot())
                 for secret in ("SUPERSECRET", "someone", "AUTHCODE"):
