@@ -16,7 +16,17 @@ class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
-        entry = self._get_reconfigure_entry()
+        return await self._async_step_token("reconfigure", self._get_reconfigure_entry(), user_input)
+
+    async def async_step_reauth(self, entry_data) -> ConfigFlowResult:
+        """Start reauthentication after the app rejected the stored token."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None) -> ConfigFlowResult:
+        return await self._async_step_token("reauth_confirm", self._get_reauth_entry(), user_input)
+
+    async def _async_step_token(self, step_id: str, entry, user_input) -> ConfigFlowResult:
+        """Ask for a new token and save it only once the app has accepted it."""
         errors = {}
         if user_input is not None:
             token = user_input[CONF_TOKEN]
@@ -40,7 +50,7 @@ class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
             ),
         })
-        return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)
+        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         errors = {}
@@ -87,7 +97,7 @@ class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=aiohttp.ClientTimeout(total=5),
             ) as response:
-                if response.status == 401:
+                if response.status in (401, 403):
                     raise InvalidToken
                 response.raise_for_status()
                 data = await response.json()

@@ -6,6 +6,7 @@ import re
 
 import aiohttp
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -59,6 +60,7 @@ class HomeTunnelCoordinator(DataUpdateCoordinator[dict]):
         super().__init__(
             hass,
             logger=logging.getLogger(__name__),
+            config_entry=entry,
             name=DOMAIN,
             update_interval=UPDATE_INTERVAL,
         )
@@ -71,12 +73,10 @@ class HomeTunnelCoordinator(DataUpdateCoordinator[dict]):
                 headers={"Authorization": f"Bearer {self.token}"},
                 timeout=timeout,
             ) as response:
-                if response.status == 401:
-                    raise UpdateFailed("Metrics token was rejected")
+                if response.status in (401, 403):
+                    raise ConfigEntryAuthFailed("Metrics token was rejected")
                 response.raise_for_status()
                 data = await response.json()
-        except UpdateFailed:
-            raise
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
             raise UpdateFailed("Home Tunnel metrics endpoint is unavailable") from err
         if not isinstance(data, dict) or not isinstance(data.get("status"), str):

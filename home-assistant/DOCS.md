@@ -10,7 +10,7 @@ The **Home Tunnel integration** is required: its panel is the only dashboard, an
 2. In HACS, add `https://github.com/amartins14/HA-Home-Tunnel` as a custom repository with the category *Integration*, install **Home Tunnel**, and restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration → Home Tunnel**. Enter this app's hostname (on the **Info** tab), port `8100`, and the same token.
 
-**Home Tunnel** then appears in the sidebar for administrators. If you change the token later, update the integration with **Reconfigure** on its entry.
+**Home Tunnel** then appears in the sidebar for administrators. If you change the token later, Home Assistant asks you to reauthenticate the Home Tunnel entry once the app rejects the old one; enter the new token there. You can also use **Reconfigure** on the entry.
 
 ### Using the generated token
 
