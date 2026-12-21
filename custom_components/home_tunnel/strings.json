@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to Home Tunnel",
-        "description": "Enter the Home Tunnel app's internal hostname, metrics port, and metrics token.",
+        "description": "This integration is required: it provides the only Home Tunnel dashboard. Enter the app's internal hostname, metrics port and metrics token. The token is the metrics_token option on the app's Configuration tab. If that is empty, copy the generated token from /data/state/metrics-token.txt in the app (see the app's Documentation tab).",
         "data": {
           "host": "App hostname",
           "port": "Metrics port",
@@ -12,7 +12,7 @@
       },
       "reconfigure": {
         "title": "Update Home Tunnel metrics token",
-        "description": "Enter the metrics token from the Home Tunnel app Configuration tab.",
+        "description": "Enter the metrics_token from the Home Tunnel app's Configuration tab. If that is empty, copy the generated token from /data/state/metrics-token.txt in the app.",
         "data": {
           "token": "Metrics token"
         }
