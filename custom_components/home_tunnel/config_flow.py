@@ -7,7 +7,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import selector
 
 from .const import CONF_HOST, CONF_PORT, CONF_TOKEN, DEFAULT_PORT, DOMAIN
-from .coordinator import validate_endpoint
+from .coordinator import InvalidToken, app_is_unpaired, validate_endpoint
 
 
 class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -103,6 +103,11 @@ class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data = await response.json()
         except InvalidToken:
             raise
+        except aiohttp.ClientConnectorError as err:
+            # An unpaired app has no connector, so nothing listens on the metrics port yet.
+            if await app_is_unpaired(session, host, port, token):
+                return
+            raise CannotConnect from err
         except Exception as err:
             raise CannotConnect from err
         if not isinstance(data, dict) or not isinstance(data.get("version"), str):
@@ -111,7 +116,3 @@ class HomeTunnelConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 class CannotConnect(Exception):
     """The Home Tunnel metrics endpoint could not be reached."""
-
-
-class InvalidToken(Exception):
-    """The metrics endpoint rejected the supplied token."""

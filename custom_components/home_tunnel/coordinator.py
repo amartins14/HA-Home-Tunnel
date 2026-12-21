@@ -10,7 +10,9 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_HOST, CONF_PORT, CONF_TOKEN, DOMAIN, TIMEOUT_SECONDS, UPDATE_INTERVAL
+from .const import (
+    CONF_HOST, CONF_PORT, CONF_TOKEN, DEFAULT_API_PORT, DEFAULT_PORT, DOMAIN, TIMEOUT_SECONDS, UPDATE_INTERVAL,
+)
 
 _HEX_TOKEN = re.compile(r"\A[0-9a-f]{64}\Z")
 
@@ -47,6 +49,33 @@ def sanitize(data: dict) -> dict:
     return safe
 
 
+class InvalidToken(Exception):
+    """The app rejected the supplied token."""
+
+
+async def app_is_unpaired(session: aiohttp.ClientSession, host: str, port: int, token: str) -> bool:
+    """Whether the app's setup API says it is not paired yet.
+
+    Call this only when the metrics port can't be connected to: the app serves it from the
+    connector, which runs only once paired. A custom metrics port is never explained this way.
+    """
+    if port != DEFAULT_PORT:
+        return False
+    try:
+        async with session.get(
+            f"http://{host}:{DEFAULT_API_PORT}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
+        ) as response:
+            if response.status == 403:
+                raise InvalidToken
+            response.raise_for_status()
+            data = await response.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("paired") is False
+
+
 class HomeTunnelCoordinator(DataUpdateCoordinator[dict]):
     """Poll the add-on's authenticated, read-only metrics endpoint."""
 
@@ -77,6 +106,13 @@ class HomeTunnelCoordinator(DataUpdateCoordinator[dict]):
                     raise ConfigEntryAuthFailed("Metrics token was rejected")
                 response.raise_for_status()
                 data = await response.json()
+        except aiohttp.ClientConnectorError as err:
+            try:
+                if await app_is_unpaired(self.session, self.host, self.port, self.token):
+                    return {"status": "not_paired"}
+            except InvalidToken:
+                raise ConfigEntryAuthFailed("Metrics token was rejected") from err
+            raise UpdateFailed("Home Tunnel metrics endpoint is unavailable") from err
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
             raise UpdateFailed("Home Tunnel metrics endpoint is unavailable") from err
         if not isinstance(data, dict) or not isinstance(data.get("status"), str):
