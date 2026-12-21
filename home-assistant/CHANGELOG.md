@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.3
+
+Home Tunnel app 0.8.3, with integration 0.4.1. The IIS relay is unchanged at 0.5.7.
+
+- The documentation and the integration's setup forms now say that the Home Tunnel integration is required and is the only dashboard, and explain how to set `metrics_token` or copy the generated one. No behaviour changes.
+
 ## 0.8.2
 
 Home Tunnel app 0.8.2, with relay 0.5.7. The integration is unchanged at 0.4.0. Update the relay by hand on the IIS host to get this fix; the app itself behaves as before.
