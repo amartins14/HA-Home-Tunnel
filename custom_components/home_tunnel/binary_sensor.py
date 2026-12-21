@@ -34,4 +34,7 @@ class HomeTunnelBinarySensor(CoordinatorEntity, BinarySensorEntity):
     @property
     @callback
     def is_on(self):
+        # Before pairing there is no connector to report on, so the state is unknown.
+        if self.coordinator.data.get("status") == "not_paired":
+            return None
         return bool(self.coordinator.data.get(self.entity_description.key, False))
