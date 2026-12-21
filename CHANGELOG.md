@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.1
+
+- make the supervisor-token test portable across platforms.
+
 ## 0.8.0
 
 Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5.6, so there is nothing to update on the relay host.
