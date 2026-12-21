@@ -44,7 +44,9 @@ flowchart LR
 - every minute: fetching the relay's refused WebSocket list for the Activity page;
 - monthly: downloading DB-IP's free country database, which `countrydb.py` loads into compact arrays (about 15 MB) for offline country lookups.
 
-It holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
+**Relay name lookups** (`home-assistant/connector/relaydns.py`): both processes reach the relay through one resolver. Every new connection tries a fresh lookup; if it fails or takes longer than 3 seconds, the connection goes to the last address a lookup returned, kept in `/data/state/relay-address.json` (mode 0600) for that host name only. TLS validates the certificate against the relay's host name either way, before the connector key is sent.
+
+The setup service holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
 
 **Integration** (`custom_components/home_tunnel/`): required. Its panel is the only UI. It registers the admin-only **Home Tunnel** sidebar panel, whose WebSocket commands it proxies to the setup service's API (only an allow-listed set of calls), and polls the metrics endpoint for sensors and binary sensors.
 

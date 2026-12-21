@@ -17,6 +17,7 @@ from aiohttp import web
 from metrics import Metrics, application
 from audit import AuditLog
 import countryguard
+from relaydns import relay_connector
 from policy import LOCAL, REMOTE, ORIGIN, MAX_HTTP, MAX_RESPONSE, HTTP_CHUNK, MAX_WS, MAX_FRAME, RESPONSE_HEADERS, OPTIONS, ProtocolError, local_url, parse, payload, token_from_file
 
 TOKEN_PATH = Path(os.environ.get("HOME_TUNNEL_TOKEN_FILE", "/data/state/tunnel-token.txt"))
@@ -385,6 +386,10 @@ class Connector:
                                    headers={"Cache-Control": "no-cache, no-store", "Accept-Encoding": "identity"}) as response:
                 await bounded_read(response.content, 65536)
                 return response.status == 200 and self.probe_seen
+        except aiohttp.ClientConnectorDNSError:
+            # No fresh lookup and no remembered address: the check never left the house, so it says
+            # nothing about this tunnel. Dropping it would lose a connection we could not remake.
+            return None
         except (aiohttp.ClientError, TimeoutError, ProtocolError):
             return False
         finally:
@@ -397,7 +402,7 @@ class Connector:
             # Never reuse the transport's HTTP connection or cached DNS: the
             # check must exercise the hosting instance receiving new visitors.
             async with aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(force_close=True, use_dns_cache=False, limit=1),
+                connector=relay_connector(force_close=True, limit=1),
                 timeout=aiohttp.ClientTimeout(total=PUBLIC_CHECK_TIMEOUT, connect=5),
                 cookie_jar=aiohttp.DummyCookieJar(), trust_env=False,
                 trace_configs=[traces("probe")], auto_decompress=False,
@@ -405,8 +410,11 @@ class Connector:
                 while True:
                     if METRICS.forwarding_ready():
                         healthy = await self.check_public(session)
-                        METRICS.public_checked(healthy)
-                        if not healthy:
+                        if healthy is None:
+                            LOG.warning("Public tunnel check skipped (name lookup failed)")
+                        else:
+                            METRICS.public_checked(healthy)
+                        if healthy is False:
                             LOG.warning("Public tunnel check failed (%s/%s)", METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
                         if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
                             METRICS.automatic_reconnects += 1
@@ -457,7 +465,7 @@ async def connect():
     METRICS.public_check_failures = 0
     timeout = aiohttp.ClientTimeout(total=45, connect=10, sock_read=30)
     async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("local")], skip_auto_headers={"Accept-Encoding"}) as local:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30, connect=10), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
+        async with aiohttp.ClientSession(connector=relay_connector(), timeout=aiohttp.ClientTimeout(total=30, connect=10), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
             async with remote.ws_connect(REMOTE, headers={"Authorization": f"Bearer {token}"}, ssl=TLS, heartbeat=20, max_msg_size=MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5)) as tunnel:
                 LOG.info("Tunnel connected")
                 METRICS.connected = True

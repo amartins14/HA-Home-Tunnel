@@ -21,6 +21,7 @@ import aiohttp
 from aiohttp import web
 import countrydb
 import policy
+import relaydns
 
 STATE = Path("/data/state")
 PAIRING = STATE / "pairing.json"
@@ -847,7 +848,7 @@ async def relay_request(connection, action, payload=None, authenticate=True, tok
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = public_url + f"/_pair.ashx?action={action}"
     timeout = aiohttp.ClientTimeout(total=8)
-    async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+    async with aiohttp.ClientSession(connector=relaydns.relay_connector(), timeout=timeout, trust_env=False) as session:
         async with session.post(url, json=payload or {}, headers=headers, allow_redirects=False) as response:
             text = await response.text()
             try:
@@ -1151,6 +1152,7 @@ async def unpair(request):
             raise web.HTTPBadGateway(text="Could not reach the relay. Try again, or unpair only here.") from error
     for path in (TOKEN, TOKEN_NEXT, CONNECTION, FINALIZE, PAIRING, STATUS, RELAY_VERSION, RELAY_HEALTH):
         path.unlink(missing_ok=True)
+    relaydns.RESOLVER.forget()
     BLOCK_SYNC.update({"ok": None, "at": None, "error": None, "count": 0})
     REFUSED.update({"items": [], "at": None})
     stop_connector()
@@ -1621,9 +1623,20 @@ async def watcher():
 
 
 # ---------- relay certificate ----------
-def certificate_facts(host, port, timeout=8):
+def connect_first(addresses, port, timeout):
+    failure = OSError("no address")
+    for address in addresses:
+        try:
+            return socket.create_connection((address, port), timeout=timeout)
+        except OSError as error:
+            failure = error
+    raise failure
+
+
+def certificate_facts(host, port, addresses, timeout=8):
+    """The certificate served at these addresses, validated for the relay's host name."""
     context = ssl.create_default_context()
-    with socket.create_connection((host, port), timeout=timeout) as raw:
+    with connect_first(addresses, port, timeout) as raw:
         with context.wrap_socket(raw, server_hostname=host) as tls:
             cert = tls.getpeercert()
     expires = ssl.cert_time_to_seconds(cert["notAfter"])
@@ -1639,7 +1652,9 @@ async def certificate_checker():
         if connection and connection.get("public_url"):
             parsed = urlsplit(connection["public_url"])
             try:
-                facts = await asyncio.to_thread(certificate_facts, parsed.hostname, parsed.port or 443)
+                port = parsed.port or 443
+                addresses = [result["host"] for result in await relaydns.RESOLVER.resolve(parsed.hostname, port)]
+                facts = await asyncio.to_thread(certificate_facts, parsed.hostname, port, addresses)
                 facts.update({"checked_at": time.time(), "certificate_error": None})
             except ssl.SSLCertVerificationError:
                 facts = {"checked_at": time.time(), "certificate_error": "not_trusted"}

@@ -2,6 +2,13 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.7
+
+Home Tunnel app 0.8.7. The IIS relay (0.5.8) and the integration (0.4.2) are unchanged.
+
+- Fix: the tunnel keeps working when Home Assistant can't look up the relay's name. A failed lookup used to fail the public check twice, so the app closed a tunnel that was working and couldn't reconnect until lookups came back. The app now remembers the last address a lookup returned and uses it when a fresh lookup fails or takes longer than 3 seconds, for the tunnel, the public check, everything else it asks the relay, and the certificate check. The relay's HTTPS certificate is still checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
+- If a lookup fails and no address is remembered yet, the public check is skipped instead of counting towards a reconnect.
+
 ## 0.8.6
 
 Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
