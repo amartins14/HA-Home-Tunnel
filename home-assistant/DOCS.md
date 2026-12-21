@@ -44,7 +44,7 @@ When the connector shows **Connected**, turn on **Forwarding**. Then sign in fro
 - **Uptime strip:** the last 24 hours in 15-minute slices: green when online, amber when forwarding was off, red when the connector was offline, grey when the app wasn't running. Each slice shows its worst minute; hover one for its time.
 - **Forwarding:** the switch that lets the public address reach Home Assistant. If you're using the dashboard through the tunnel, it warns you before you turn it off, because the page would disconnect.
 - **Latest block:** the newest blocked address and why. Select it to open the Security tab.
-- **Connection details** (expand it): the connector, the public health check, uptime, reconnects, callers in the last 15 minutes, signed-in sessions, open WebSockets, denied requests and server errors. Every 30 seconds the app requests its own public address and confirms the request comes back through this tunnel; two failures in a row make it reconnect. A check that can't look up the relay's name, with no earlier address to fall back on, is skipped and doesn't count.
+- **Connection details** (expand it): the connector, the public health check, uptime, reconnects, callers in the last 15 minutes, signed-in sessions, open WebSockets, denied requests and server errors. Every 30 seconds the app requests its own public address and confirms the request comes back through this tunnel; two failures in a row make it reconnect. If the relay's name leads to another server for a while, the check uses the last address that worked instead. A check that can't look up the relay's name, with no earlier address to fall back on, is skipped and doesn't count.
 - **Traffic:** requests per minute, latency, denied and failed requests, and data sent. Select a number to chart it over the last 1, 6 or 24 hours. History survives restarts. **CSV** saves the per-minute history.
 - **Timeline:** what happened lately: sign-ins from new addresses, blocks and unblocks, the tunnel going offline (with the reason) and coming back, forwarding changes, country rule and travel mode changes, relay updates and certificate warnings. Anything that needs you now (a burst of denied requests, an HTTPS certificate close to expiring, blocks the relay isn't enforcing) is pinned on top. The app keeps the last 100 events, whether or not notifications are on.
 
@@ -182,7 +182,7 @@ The required integration also adds sensors for status, traffic, latency, reconne
 Everything stays in the app's private data:
 
 - The connector key, pairing state and settings.
-- The relay's last known address, used when its name can't be looked up. Unpairing removes it.
+- The relay's last known address, used when its name can't be looked up or leads to another server. Unpairing removes it.
 - Caller addresses for 30 days (up to 2,048), with request counts, sign-in times and up to four device labels each.
 - Per-minute traffic for 24 hours.
 - The block list, which is also sent to the relay.
@@ -195,6 +195,7 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 
 - **Connector offline:** check the relay address opens in a browser, the IIS site has WebSockets on, and its app pool can write to `App_Data`. The app keeps retrying, and reconnects within about 10 seconds of the relay being back. The Overview timeline and the app log give the reason: *name lookup* (Home Assistant's DNS didn't answer), *connect* (the server didn't accept the connection or cut it off), *TLS* (the certificate wasn't accepted), or an HTTP status from the relay's web server, such as 503 while IIS restarts or 403 when the relay doesn't accept the connector key.
 - **The app log says "Relay name lookup failed":** Home Assistant's DNS didn't answer for the relay's name. The app keeps using the last known address and tries a fresh lookup on every new connection, so the tunnel stays up. If it happens often, check the DNS servers under **Settings → System → Network**.
+- **The app log says "The relay's name leads to another server":** Home Assistant's DNS (often the home router) gives an outdated address for the relay, for example that of its previous host. The tunnel stays up on the last address that worked, but devices at home that use the same DNS can't open the public address meanwhile. Restart the router or use another DNS server, and check the relay's DNS records.
 - **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code, the relay is still paired, or (relay 0.5.7 and newer) that hash already completed an earlier pairing. Paste the line again, or make a new code.
 - **Public check failing:** the relay answers, but requests aren't coming back through this tunnel. Usually a proxy or CDN in front of IIS, or a second relay worker. The app reconnects on its own.
 - **An app's web UI doesn't load through the tunnel:** check **Activity → Refused**. Home Assistant's own WebSocket and any WebSocket inside an app web UI are allowed (relay 0.5.1 or newer; older relays only allow Zigbee2MQTT's). Everything else is refused; these rules are fixed in the relay and app.

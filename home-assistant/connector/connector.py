@@ -17,7 +17,7 @@ from aiohttp import web
 from metrics import Metrics, application
 from audit import AuditLog
 import countryguard
-from relaydns import relay_connector
+import relaydns
 from relayfailure import failure_kind, http_failure, label, valid_kind
 from policy import LOCAL, REMOTE, ORIGIN, MAX_HTTP, MAX_RESPONSE, HTTP_CHUNK, MAX_WS, MAX_FRAME, RESPONSE_HEADERS, OPTIONS, ProtocolError, local_url, parse, payload, token_from_file
 
@@ -36,6 +36,7 @@ PUBLIC_CHECK_TIMEOUT = 15
 PUBLIC_CHECK_FAILURES = 2
 PUBLIC_CHECK_START_DELAY = 15
 HEARTBEAT_INTERVAL = 5
+RELAY_CONNECT_TIMEOUT = 5  # leaves time for the last address that worked
 RETRY_FIRST, RETRY_MAX = 2, 8
 
 class Retry:
@@ -148,6 +149,9 @@ def verify_runtime(status):
     if not status or not all(status.values()):
         raise ProtocolError('runtime isolation check failed')
 
+VERSION_PATH = "/_pair.ashx?action=version"
+
+
 def traces(target):
     trace = aiohttp.TraceConfig()
     async def start(session, context, params):
@@ -160,6 +164,9 @@ def traces(target):
                     or value.path != "/" or value.fragment
                     or not re.fullmatch(r"amdeploy_probe=[0-9a-f]{32}", value.raw_query_string)):
                 raise ProtocolError("public check destination rejected")
+        elif target == "version":
+            if str(value) != ORIGIN + VERSION_PATH:
+                raise ProtocolError("relay destination rejected")
         elif str(value) != REMOTE:
             raise ProtocolError("relay destination rejected")
     async def redirect(session, context, params):
@@ -235,9 +242,28 @@ async def refresh_country_guard():
         await asyncio.sleep(COUNTRY_REFRESH_INTERVAL)
 
 
+async def relay_accepts_key(addresses):
+    """Whether the relay at these addresses knows this connector's key."""
+    try:
+        token = token_from_file(TOKEN_PATH)
+        async with aiohttp.ClientSession(
+            connector=relaydns.relay_connector(relaydns.Route(addresses), force_close=True, limit=1),
+            timeout=aiohttp.ClientTimeout(total=PUBLIC_CHECK_TIMEOUT, connect=5),
+            cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("version")],
+        ) as session:
+            async with session.post(ORIGIN + VERSION_PATH, json={}, headers={"Authorization": f"Bearer {token}"},
+                                    ssl=TLS, allow_redirects=False) as response:
+                body = await bounded_read(response.content, 65536)
+                answer = json.loads(body) if response.status == 200 else None
+                return isinstance(answer, dict) and "version" in answer
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
+        return False
+
+
 class Connector:
-    def __init__(self, tunnel, local):
+    def __init__(self, tunnel, local, on_answer=None):
         self.tunnel, self.local = tunnel, local
+        self.on_answer = on_answer  # called once, at the relay's first pong
         self.sockets, self.jobs = {}, {}
         self.send_lock = asyncio.Lock()
         self.http_acks = {}
@@ -246,6 +272,8 @@ class Connector:
         self.frames_in = self.frames_out = self.bytes_in = self.bytes_out = 0
         self.probe_path = None
         self.probe_seen = False
+        self.probe_returned = False  # whether the last probe came back through this tunnel
+        self.other_server = False
         self.check_failure = None
 
     async def send(self, message):
@@ -422,6 +450,9 @@ class Connector:
         elif kind == "pong":
             self.last_pong = now
             RETRY.reset()  # the relay answered, so however this session ends, retry soon
+            if self.on_answer:
+                self.on_answer()
+                self.on_answer = None
         elif kind in {"ws_data", "ws_close"}:
             socket = self.sockets.get(message["id"])
             if socket is None:
@@ -484,37 +515,61 @@ class Connector:
             self.check_failure = failure_kind(error)
             return False
         finally:
+            self.probe_returned = self.probe_seen
             self.probe_path = None
             self.probe_seen = False
 
-    async def watch_public(self):
-        try:
-            await asyncio.sleep(PUBLIC_CHECK_START_DELAY)
+    async def check_routes(self):
+        """The public check at the looked-up address and, if another server answered there, at the last
+        address that worked. An outdated DNS answer says nothing about this tunnel, so it stays up as
+        long as the check comes back through it there. The exception is a relay that moved: when the
+        looked-up one accepts our key, visitors go there and so must the tunnel."""
+        first = healthy = None
+        for route in relaydns.routes(URL(ORIGIN).raw_host):
+            first = first or route
             # Never reuse the transport's HTTP connection or cached DNS: the
             # check must exercise the hosting instance receiving new visitors.
             async with aiohttp.ClientSession(
-                connector=relay_connector(force_close=True, limit=1),
+                connector=relaydns.relay_connector(route, force_close=True, limit=1),
                 timeout=aiohttp.ClientTimeout(total=PUBLIC_CHECK_TIMEOUT, connect=5),
                 cookie_jar=aiohttp.DummyCookieJar(), trust_env=False,
                 trace_configs=[traces("probe")], auto_decompress=False,
             ) as session:
-                while True:
-                    if METRICS.forwarding_ready():
-                        healthy = await self.check_public(session)
-                        if healthy is None:
-                            LOG.warning("Public tunnel check skipped (name lookup failed)")
-                        else:
-                            METRICS.public_checked(healthy)
-                        if healthy is False:
-                            LOG.warning("Public tunnel check failed (%s, %s/%s)", label(self.check_failure), METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
-                        if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
-                            METRICS.automatic_reconnects += 1
-                            if AUDIT is not None:
-                                AUDIT.write({"time": time.time(), "event": "public_path_reconnect"})
-                            LOG.warning("Public tunnel unavailable; reconnecting transport")
-                            await self.tunnel.close()
-                            return
-                    await asyncio.sleep(PUBLIC_CHECK_INTERVAL)
+                healthy = await self.check_public(session)
+            if healthy is not False or self.probe_returned:
+                break
+        other_server = bool(healthy) and route is not first
+        if other_server and await relay_accepts_key(first.addresses):
+            self.check_failure = "other"
+            return False
+        if other_server != self.other_server:
+            self.other_server = other_server
+            if other_server:
+                LOG.warning("The relay's name leads to another server; keeping the tunnel, which still works")
+            else:
+                LOG.info("The relay's name no longer leads to another server")
+        return healthy
+
+    async def watch_public(self):
+        try:
+            await asyncio.sleep(PUBLIC_CHECK_START_DELAY)
+            while True:
+                if METRICS.forwarding_ready():
+                    healthy = await self.check_routes()
+                    if healthy is None:
+                        LOG.warning("Public tunnel check skipped (name lookup failed)")
+                    else:
+                        METRICS.public_checked(healthy)
+                    if healthy is False:
+                        LOG.warning("Public tunnel check failed (%s, %s/%s)", label(self.check_failure), METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
+                    if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
+                        METRICS.automatic_reconnects += 1
+                        if AUDIT is not None:
+                            AUDIT.write({"time": time.time(), "event": "public_path_reconnect"})
+                        LOG.warning("Public tunnel unavailable; reconnecting transport")
+                        await self.tunnel.close()
+                        return
+                await asyncio.sleep(PUBLIC_CHECK_INTERVAL)
         except Exception as error:
             # An unexpected checker/audit failure must not leave a permanently
             # unverified connection running. Never log URLs or exception text.
@@ -554,18 +609,43 @@ async def connect():
     METRICS.updated = None
     METRICS.public_verified_at = None
     METRICS.public_check_failures = 0
+    failure = None
+    for number, route in enumerate(relaydns.routes(URL(REMOTE).raw_host)):
+        if number:
+            LOG.warning("No relay accepted the connector at the looked-up address (%s); trying the last one that worked",
+                        label(failure_kind(failure)) if failure else "no answer")
+        answered, failure = await session(route, token)
+        if answered:
+            break
+    if failure:
+        raise failure
+
+async def session(route, token):
+    """One tunnel session. Returns whether the relay ever answered, and the error that ended it, if any."""
+    answered = False
     timeout = aiohttp.ClientTimeout(total=45, connect=10, sock_read=30)
-    async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("local")], skip_auto_headers={"Accept-Encoding"}) as local:
-        async with aiohttp.ClientSession(connector=relay_connector(), timeout=aiohttp.ClientTimeout(total=30, connect=10), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
-            async with remote.ws_connect(REMOTE, headers={"Authorization": f"Bearer {token}"}, ssl=TLS, heartbeat=20, max_msg_size=MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5)) as tunnel:
-                LOG.info("Tunnel connected")
-                METRICS.connected = True
-                try:
-                    await Connector(tunnel, local).run()
-                finally:
-                    METRICS.connected = False
-                    METRICS.sessions.clear()
-                    write_runtime_status("disconnected")
+    try:
+        async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("local")], skip_auto_headers={"Accept-Encoding"}) as local:
+            async with aiohttp.ClientSession(connector=relaydns.relay_connector(route), timeout=aiohttp.ClientTimeout(total=30, connect=10, sock_connect=RELAY_CONNECT_TIMEOUT), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
+                async with remote.ws_connect(REMOTE, headers={"Authorization": f"Bearer {token}"}, ssl=TLS, heartbeat=20, max_msg_size=MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5)) as tunnel:
+                    peer = tunnel.get_extra_info("peername")
+
+                    def on_answer():
+                        nonlocal answered
+                        answered = True
+                        if peer:
+                            relaydns.RESOLVER.remember(URL(REMOTE).raw_host, [peer[0]])
+                    LOG.info("Tunnel connected")
+                    METRICS.connected = True
+                    try:
+                        await Connector(tunnel, local, on_answer).run()
+                    finally:
+                        METRICS.connected = False
+                        METRICS.sessions.clear()
+                        write_runtime_status("disconnected")
+    except Exception as error:
+        return answered, error
+    return answered, None
 
 async def main():
     global AUDIT

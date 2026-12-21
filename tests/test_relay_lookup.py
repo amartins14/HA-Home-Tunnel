@@ -1,4 +1,4 @@
-"""The relay stays reachable at its last known address while its name lookup fails.
+"""The relay stays reachable at its last known address while its name lookup fails or is wrong.
 
 A stand-in relay serves the real protocol over TLS on loopback, under a host name only the patched
 lookup knows. These tests run the production connect(), public check and relay_request() against it."""
@@ -61,7 +61,7 @@ def make_certificate(directory, name):
 class Lookups:
     """Stands in for the system resolver, below everything the app does with names."""
     def __init__(self):
-        self.mode, self.calls = "ok", 0
+        self.mode, self.calls, self.address = "ok", 0, "127.0.0.1"
         self.release = asyncio.Event()
 
     async def resolve(self, resolver, host, port=0, family=socket.AF_INET):
@@ -72,7 +72,7 @@ class Lookups:
             await self.release.wait()
         elif self.mode == "fail":
             raise socket.gaierror(socket.EAI_NONAME, "sentinel-exception-text")
-        return [{"hostname": host, "host": "127.0.0.1", "port": port, "family": socket.AF_INET, "proto": 0, "flags": 0}]
+        return [{"hostname": host, "host": self.address, "port": port, "family": socket.AF_INET, "proto": 0, "flags": 0}]
 
 
 class Relay:
@@ -107,7 +107,41 @@ class Relay:
 
     async def pair(self, request):
         self.keys.append(request.headers.get("Authorization"))
-        return web.json_response({"action": request.query["action"]})
+        return web.json_response({"action": request.query["action"], "version": "0.5.8"})
+
+    def app(self):
+        app = web.Application()
+        app.router.add_get("/_connect.ashx", self.connect)
+        app.router.add_post("/_pair.ashx", self.pair)
+        app.router.add_get("/", self.public)
+        return app
+
+
+class OldServer(Relay):
+    """The relay's previous host: still up, with a valid certificate for the name."""
+    status = 404
+
+    async def connect(self, request):
+        self.connects += 1
+        return web.Response(status=self.status, text="sentinel page")
+
+    async def public(self, request):
+        self.probes += 1
+        return web.Response(status=self.status, text="sentinel page")
+
+    async def pair(self, request):
+        return web.Response(status=self.status, text="sentinel page")
+
+
+class SilentServer(OldServer):
+    """Accepts the connector's socket but never answers on it."""
+    async def connect(self, request):
+        self.connects += 1
+        socket_ = web.WebSocketResponse()
+        await socket_.prepare(request)
+        await socket_.receive()
+        await socket_.close()
+        return socket_
 
 
 async def until(condition, timeout=10):
@@ -130,24 +164,33 @@ class RelayTestCase(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    async def serve(self, handler, tls=None):
+    async def serve(self, handler, tls=None, address="127.0.0.1", port=0):
         runner = web.AppRunner(handler, access_log=None, shutdown_timeout=0.1)
         await runner.setup()
         self.addAsyncCleanup(runner.cleanup)
-        site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=tls)
+        site = web.TCPSite(runner, address, port, ssl_context=tls)
         await site.start()
         return site._server.sockets[0].getsockname()[1]
+
+    @staticmethod
+    def server_tls(certificate):
+        server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        server.load_cert_chain(*certificate)
+        return server
+
+    async def lookups_go_to(self, server, certificate=None):
+        """From now on the relay's name leads to `server`, on another address and the same port."""
+        try:
+            await self.serve(server.app(), self.server_tls(certificate or self.good), "127.0.0.2", self.port)
+        except OSError:
+            self.skipTest("this system has no second loopback address")
+        self.lookups.address = "127.0.0.2"
+        return server
 
     async def start_relay(self, certificate=None, trusted=None):
         """Serve `certificate`; the app trusts `trusted` (both default to the relay's own)."""
         self.relay = Relay()
-        app = web.Application()
-        app.router.add_get("/_connect.ashx", self.relay.connect)
-        app.router.add_post("/_pair.ashx", self.relay.pair)
-        app.router.add_get("/", self.relay.public)
-        server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        server.load_cert_chain(*(certificate or self.good))
-        self.port = await self.serve(app, server)
+        self.port = await self.serve(self.relay.app(), self.server_tls(certificate or self.good))
         home = web.Application()
 
         async def page(request):
@@ -202,7 +245,7 @@ class RelayTestCase(unittest.IsolatedAsyncioTestCase):
 
 class RelayLookupTests(RelayTestCase):
     async def test_without_a_remembered_address_a_failed_lookup_drops_a_working_tunnel(self):
-        """The behaviour before 0.10.0, kept as a reproduction: a plain resolver, and a check that
+        """The behaviour before 0.11.0, kept as a reproduction: a plain resolver, and a check that
         counts a failed lookup like any other failure."""
         await self.start_relay()
 
@@ -237,7 +280,7 @@ class RelayLookupTests(RelayTestCase):
         self.assertEqual((self.metrics.public_check_failures, self.metrics.automatic_reconnects), (0, 0))
         self.assertGreaterEqual(self.lookups.calls, calls + 4, "every attempt tries a fresh lookup")
         for action in ("version", "refused", "blocks"):
-            self.assertEqual(await service.relay_request(self.connection, action), (200, {"action": action}))
+            self.assertEqual(await service.relay_request(self.connection, action), (200, {"action": action, "version": "0.5.8"}))
         # A dropped tunnel comes back during the failure.
         await self.relay.socket.close()
         await asyncio.wait_for(tunnel, 10)
@@ -250,6 +293,10 @@ class RelayLookupTests(RelayTestCase):
         await self.start_relay()
         await service.relay_request(self.connection, "version")
         saved = self.state / "relay-address.json"
+        self.assertFalse(saved.exists(), "only an answer on a tunnel proves an address")
+        tunnel = await self.verified_tunnel()
+        tunnel.cancel()
+        await asyncio.gather(tunnel, return_exceptions=True)
         self.assertEqual(json.loads(saved.read_text()), {"host": HOST, "addresses": ["127.0.0.1"]})
         if os.name == "posix":
             self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
@@ -266,7 +313,7 @@ class RelayLookupTests(RelayTestCase):
 
     async def test_hanging_lookup_is_cut_off_and_not_repeated_in_parallel(self):
         await self.start_relay()
-        await service.relay_request(self.connection, "version")
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
         self.assertEqual(relaydns.LOOKUP_TIMEOUT, 3)
         self.lookups.mode, calls = "hang", self.lookups.calls
         started = time.monotonic()
@@ -349,6 +396,104 @@ class RelayLookupTests(RelayTestCase):
                 facts = json.loads(health.read_text())
                 self.assertEqual(facts["certificate_error"], error)
                 self.assertNotIn("127.0.0.1", json.dumps(facts))
+
+
+class WrongAddressTests(RelayTestCase):
+    """What happened on 2026-12-21: lookups succeed, but with the address of the previous server."""
+    def saved(self):
+        return json.loads((self.state / "relay-address.json").read_text())["addresses"]
+
+    async def test_without_the_fallback_a_wrong_address_drops_a_working_tunnel(self):
+        """The behaviour before 0.11.0: every request goes only where the lookup says."""
+        await self.start_relay()
+        self.use(patch.object(relaydns, "routes", lambda host: [relaydns.Route()]))
+        tunnel = await self.verified_tunnel()
+        await self.lookups_go_to(OldServer())
+        await asyncio.wait_for(tunnel, 10)
+        self.assertEqual(self.metrics.automatic_reconnects, 1)
+        with self.assertRaises(aiohttp.WSServerHandshakeError):
+            await connector.connect()
+        for action in ("version", "refused", "blocks"):
+            self.assertEqual((await service.relay_request(self.connection, action))[0], 404)
+
+    async def test_tunnel_checks_and_requests_keep_working(self):
+        await self.start_relay()
+        tunnel = await self.verified_tunnel()
+        for status in (404, 503, 403, 200):
+            with self.subTest(status=status):
+                if status == 404:
+                    old = await self.lookups_go_to(OldServer())
+                old.status = status
+                probes, seen = old.probes, self.relay.probes
+                await until(lambda: old.probes >= probes + 3 and self.relay.probes >= seen + 3 or tunnel.done())
+                self.assertFalse(tunnel.done())
+                self.assertEqual((self.metrics.public_check_failures, self.metrics.automatic_reconnects), (0, 0))
+                for action in ("version", "refused", "blocks"):
+                    self.assertEqual(await service.relay_request(self.connection, action), (200, {"action": action, "version": "0.5.8"}))
+        # A dropped tunnel comes back too, also in a new process, trying the looked-up address first.
+        await self.relay.socket.close()
+        await asyncio.wait_for(tunnel, 10)
+        self.restart()
+        with self.assertLogs(level=logging.INFO) as logs:
+            await self.verified_tunnel()
+            await until(lambda: "keeping the tunnel" in "\n".join(logs.output))
+        self.assertEqual((old.connects, self.relay.connects), (1, 2))
+        self.assertEqual(self.saved(), ["127.0.0.1"])
+        text = "\n".join(logs.output)
+        self.assertIn("No relay accepted the connector at the looked-up address (HTTP 200)", text)
+        self.assertEqual(text.count("keeping the tunnel"), 1)
+        for secret in (HOST, "127.0.0.", KEY, "sentinel", "https://", "wss://"):
+            self.assertNotIn(secret, text)
+
+    async def test_a_socket_that_never_gets_a_pong_is_not_the_relay(self):
+        await self.start_relay()
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        old = await self.lookups_go_to(SilentServer())
+        await self.verified_tunnel()
+        self.assertEqual((old.connects, self.relay.connects), (1, 1))
+        self.assertEqual(self.saved(), ["127.0.0.1"])
+
+    async def test_wrong_address_that_does_not_answer(self):
+        await self.start_relay()
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        self.lookups.address = "127.0.0.2"  # nothing listens there
+        self.assertEqual((await service.relay_request(self.connection, "version"))[0], 200)
+        await self.verified_tunnel()
+
+    async def test_a_tunnel_that_is_broken_on_the_right_relay_is_still_closed(self):
+        await self.start_relay()
+        tunnel = await self.verified_tunnel()
+        await self.lookups_go_to(OldServer())
+        with patch.object(connector.Connector, "http", lambda self, message: self.send(
+                {"type": "http_response", "id": message["id"], "status": 503, "headers": {}, "body": ""})):
+            await asyncio.wait_for(tunnel, 10)
+        self.assertEqual(self.metrics.automatic_reconnects, 1)
+
+    async def test_a_relay_that_moved_gets_the_tunnel(self):
+        await self.start_relay()
+        tunnel = await self.verified_tunnel()
+        moved = await self.lookups_go_to(Relay())  # accepts the key, unlike the old server
+        await asyncio.wait_for(tunnel, 10)
+        await self.verified_tunnel()
+        self.assertEqual((moved.connects, self.relay.connects), (1, 1))
+        self.assertEqual(self.saved(), ["127.0.0.2"])
+
+    async def test_certificates_are_checked_on_both_addresses(self):
+        await self.start_relay(self.other)  # remembered, but it can't prove the relay's name
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        wrong = await self.lookups_go_to(Relay(), self.other)
+        with self.assertRaises(aiohttp.ClientConnectorCertificateError):
+            await connector.connect()
+        with self.assertRaises(aiohttp.ClientConnectorCertificateError):
+            await service.relay_request(self.connection, "version")
+        self.assertEqual((wrong.keys, self.relay.keys), ([], []))
+
+    async def test_pairing_requests_only_go_to_the_looked_up_address(self):
+        await self.start_relay()
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        await self.lookups_go_to(OldServer())
+        self.assertEqual((await service.relay_request(self.connection, "challenge", authenticate=False))[0], 404)
+        self.assertEqual(self.relay.keys, [])
 
 
 class RememberedAddressTests(unittest.TestCase):

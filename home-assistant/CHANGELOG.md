@@ -2,11 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
-## 0.10.0
+## 0.11.0
 
-Home Tunnel app 0.10.0. The IIS relay (0.5.8) and the integration are unchanged.
+Home Tunnel app 0.11.0. The IIS relay (0.5.8) and the integration are unchanged.
 
-- Fix: the tunnel keeps working when Home Assistant can't look up the relay's name. A failed lookup used to fail the public check twice, so the app closed a tunnel that was working and couldn't reconnect until lookups came back. The app now remembers the last address a lookup returned and uses it when a fresh lookup fails or takes longer than 3 seconds, for the tunnel, the public check, everything else it asks the relay, and the certificate check. The relay's HTTPS certificate is still checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
+- Fix: the tunnel keeps working when the relay's name leads to the wrong server. On 2026-12-21 a home router kept answering with the address of the relay's previous server for about 5 minutes at a time. The app's public check went there and failed twice, so it closed a tunnel that was working and then couldn't reconnect. The app now remembers the last address where the relay answered on a tunnel. When a fresh lookup leads to a server that doesn't accept the app, it tries the remembered address, for the tunnel, the public check and its other relay requests. If you really move the relay, the tunnel follows as soon as the new one accepts the app's key.
+- Fix: the same address is used when the lookup fails or takes longer than 3 seconds, and then for the certificate check too. The relay's HTTPS certificate is always checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
 - If a lookup fails and no address is remembered yet, the public check is skipped instead of counting towards a reconnect.
 - Fix: the tunnel comes back within about 10 seconds of the relay being available again, for example after a relay update. The wait between attempts could grow to 30 seconds, and stayed there after a working connection ended with an error. It is now at most about 9 seconds, and starts again at 2 seconds after any connection the relay answered on. This stays under the relay's limit of 10 connections a minute.
 - The app also restarts its connector process quickly again after it has run for a minute. Each restart, such as after changing the Home Assistant address, used to make the next one slower.

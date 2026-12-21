@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web
+from yarl import URL
 import countrydb
 import policy
 import relaydns
@@ -868,14 +869,37 @@ async def relay_request(connection, action, payload=None, authenticate=True, tok
     return status_code, body
 
 
+RELAY_REQUEST_TIMEOUT = 8  # the integration gives up on a call to this service after 10 s
+RELAY_CONNECT_TIMEOUT = 4  # leaves time for the last address that worked
+
+
 async def send_relay_request(connection, action, payload, authenticate, token):
+    """Ask the relay, at the looked-up address and then at the last one that worked if a different
+    server answered there. Pairing (unauthenticated) only ever uses the looked-up address."""
     public_url = connection.get("public_url")
     if token is None:
         token = TOKEN.read_text(encoding="ascii").strip() if authenticate and TOKEN.exists() else None
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = public_url + f"/_pair.ashx?action={action}"
-    timeout = aiohttp.ClientTimeout(total=8)
-    async with aiohttp.ClientSession(connector=relaydns.relay_connector(), timeout=timeout, trust_env=False) as session:
+    started = time.monotonic()
+    answer = failure = None
+    for route in relaydns.routes(URL(url).raw_host):
+        left = max(RELAY_REQUEST_TIMEOUT - (time.monotonic() - started), 3)
+        timeout = aiohttp.ClientTimeout(total=left, sock_connect=RELAY_CONNECT_TIMEOUT)
+        try:
+            answer, failure = await post_to_relay(route, timeout, url, payload, headers), None
+        except (aiohttp.ClientError, TimeoutError) as error:
+            answer, failure = None, error
+        # The relay answers every accepted request with a JSON object; a web page is another server.
+        if not authenticate or answer and answer[0] == 200 and answer[1]:
+            break
+    if failure:
+        raise failure
+    return answer
+
+
+async def post_to_relay(route, timeout, url, payload, headers):
+    async with aiohttp.ClientSession(connector=relaydns.relay_connector(route), timeout=timeout, trust_env=False) as session:
         async with session.post(url, json=payload or {}, headers=headers, allow_redirects=False) as response:
             text = await response.text()
             try:
