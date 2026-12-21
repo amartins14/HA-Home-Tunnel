@@ -30,7 +30,10 @@ flowchart LR
 **Relay** (`relay/`): classic ASP.NET handlers on IIS.
 
 - `_relay.ashx` receives every public request (URL Rewrite sends everything there). It turns away blocked addresses, refuses everything while forwarding is off or the connector is missing, limits concurrency, and passes requests to the connector as framed messages.
-- `_connect.ashx` accepts the connector's WebSocket when it presents the connector key.
+- `_connect.ashx` accepts the connector's WebSocket when it presents the connector key. Its receive loop never waits for a visitor or for a send:
+  - Each visitor's WebSocket has its own queue and a single sender, up to 16 MiB per visitor and 32 MiB in total. A visitor that goes over its limit, or takes nothing for 10 seconds, is closed on its own and the connector gets one `ws_close`. When the shared limit is reached, the visitor with the most queued is closed.
+  - Pongs and telemetry are sent by a separate task.
+  - Cancelling a .NET WebSocket send aborts the whole socket, so a send to the connector is cancelled only when the tunnel ends. A request that waits more than 10 seconds for its send fails alone. A dead connector is found by the readiness limit (20 seconds) and the receive limit (60 seconds).
 - `_pair.ashx` handles pairing (challenge, claim, finalize), forwarding on and off, the version check, key rotation, unpairing, the block list and the list of refused WebSockets. Everything after pairing needs the connector key.
 - State lives in `App_Data`: `home-tunnel-state.json` holds the origin, a hash of the key and the forwarding flag; `home-tunnel-blocks.json` holds the block list the app sent.
 

@@ -2,6 +2,14 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.10.1
+
+Home Tunnel app 0.10.1, with relay 0.5.9. The integration is unchanged at 0.6.0. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
+
+- Fix: **one slow visitor no longer holds up everyone else.** When a phone on a weak network, or one that had just changed network, stopped reading, the relay waited for it for up to 10 seconds per message. Meanwhile other visitors got nothing, and the tunnel could drop. Each visitor's live connection now has its own queue in the relay. A visitor that takes nothing for 10 seconds, or has more than 16 MB waiting, is disconnected on its own. All queues together are limited to 32 MB; if they fill up, the visitor with the most waiting is disconnected.
+- Fix: the relay no longer drops the tunnel when one message to Home Assistant takes more than 10 seconds to send. Only the request or live connection it belongs to fails. A connection that is really gone is still noticed within the same limits as before.
+- When Home Assistant ends a live connection, the visitor now gets the last messages and a normal close instead of a cut connection.
+
 ## 0.10.0
 
 Home Tunnel app 0.10.0, with integration 0.6.0. The IIS relay is unchanged at 0.5.8.

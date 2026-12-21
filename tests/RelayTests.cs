@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -23,6 +27,50 @@ public class FakeSocket : WebSocket
         return new WebSocketReceiveResult(count, Kind, true);
     }
     public override Task SendAsync(ArraySegment<byte> data, WebSocketMessageType type, bool end, CancellationToken token) { return Task.FromResult(0); }
+}
+
+// A socket driven by the test: Push feeds the relay, Sent records what the relay wrote. A stalled one never
+// completes a send (nor reacts to Abort, the worst case); cancelling a send aborts it, as on a real socket.
+public class LiveSocket : WebSocket
+{
+    public readonly ConcurrentQueue<byte[]> Sent = new ConcurrentQueue<byte[]>();
+    public volatile bool Stalled; public volatile bool Aborted; public volatile bool Closed; public int SentAtClose = -1, SendDelay, Sending, MostAtOnce;
+    readonly ConcurrentQueue<byte[]> incoming = new ConcurrentQueue<byte[]>();
+    readonly SemaphoreSlim available = new SemaphoreSlim(0);
+    TaskCompletionSource<bool> resume = new TaskCompletionSource<bool>();
+    byte[] current; int offset;
+    public void Push(object message) { incoming.Enqueue(Encoding.UTF8.GetBytes(RelayPolicy.Json().Serialize(message))); available.Release(); }
+    public void Resume() { Stalled = false; resume.TrySetResult(true); }
+    public IEnumerable<string> Texts { get { return Sent.Select(b => Encoding.UTF8.GetString(b)); } }
+    public int Count(string text) { return Texts.Count(t => t.Contains(text)); }
+    public override WebSocketCloseStatus? CloseStatus { get { return null; } }
+    public override string CloseStatusDescription { get { return null; } }
+    public override WebSocketState State { get { return Aborted ? WebSocketState.Aborted : WebSocketState.Open; } }
+    public override string SubProtocol { get { return null; } }
+    public override void Abort() { Aborted = true; if (!Stalled) available.Release(); }
+    public override void Dispose() { Abort(); }
+    public override Task CloseAsync(WebSocketCloseStatus status, string text, CancellationToken token) { return CloseOutputAsync(status, text, token); }
+    public override Task CloseOutputAsync(WebSocketCloseStatus status, string text, CancellationToken token) { Closed = true; SentAtClose = Sent.Count; return Task.FromResult(0); }
+    public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken token) {
+        if (current == null) {
+            await available.WaitAsync(token);
+            if (Aborted || !incoming.TryDequeue(out current)) throw new WebSocketException("aborted");
+            offset = 0;
+        }
+        int count = Math.Min(buffer.Count, current.Length - offset); Array.Copy(current, offset, buffer.Array, buffer.Offset, count); offset += count;
+        bool end = offset == current.Length; if (end) current = null;
+        return new WebSocketReceiveResult(count, WebSocketMessageType.Text, end);
+    }
+    public override async Task SendAsync(ArraySegment<byte> data, WebSocketMessageType type, bool end, CancellationToken token) {
+        MostAtOnce = Math.Max(MostAtOnce, Interlocked.Increment(ref Sending));
+        using (token.Register(Abort)) {
+            if (Stalled) await resume.Task;
+            if (SendDelay > 0) await Task.Delay(SendDelay);
+        }
+        Interlocked.Decrement(ref Sending);
+        if (Aborted) throw new WebSocketException("aborted");
+        Sent.Enqueue(data.ToArray());
+    }
 }
 
 public static class RelayTests
@@ -173,6 +221,195 @@ public static class RelayTests
         for(int i=0;i<endlessFrames;i++){live.StreamMessage(new Dictionary<string,object>{{"type","http_chunk"},{"sequence",i},{"body",payload}});await live.Next(CancellationToken.None);}
         Check(live.Sequence==endlessFrames,"endless live stream is not cut off at the response-size cap");
         PairingChecks();
+        await SlowVisitorChecks();
+        Console.WriteLine(tests + " checks passed");
+    }
+
+    // One slow visitor must not stall or drop the tunnel. These run the relay's real connector and browser loops.
+    sealed class Tunnel
+    {
+        public ConnectorPeer Peer; public LiveSocket Socket = new LiveSocket(); public Task Loop;
+        public Tunnel(string credential) { Peer = new ConnectorPeer { Socket = Socket, Credential = credential }; Loop = HaTunnel.RunConnector(Peer); }
+        public async Task<BrowserPeer> Open(LiveSocket socket) {
+            var browser = new BrowserPeer { Id = Guid.NewGuid().ToString("N"), Socket = socket, Connector = Peer };
+            var ignored = HaTunnel.RunBrowser(browser, HaTunnel.WsOpenFrame(browser.Id, "/api/websocket", new Dictionary<string, string>(), "203.0.113.9", false));
+            await Until(() => Socket.Count(browser.Id) == 1, 2000);
+            Socket.Push(new { type = "ws_ready", id = browser.Id });
+            await browser.Ready.Task;
+            return browser;
+        }
+        public void Data(BrowserPeer browser, byte[] data) { Socket.Push(new { type = "ws_data", id = browser.Id, kind = "binary", data = Convert.ToBase64String(data) }); }
+        public void Data(BrowserPeer browser, string text) { Socket.Push(new { type = "ws_data", id = browser.Id, kind = "text", data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) }); }
+        public int Closes(BrowserPeer browser) { return Socket.Texts.Count(t => t.Contains("\"ws_close\"") && t.Contains(browser.Id)); }
+        public bool Alive { get { return !Peer.Lifetime.IsCancellationRequested && !Socket.Aborted; } }
+        public async Task End() { HaTunnel.Disconnect(Peer); await Loop; }
+    }
+    static async Task<bool> Until(Func<bool> done, int milliseconds)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!done()) { if (watch.ElapsedMilliseconds > milliseconds) return false; await Task.Delay(10); }
+        return true;
+    }
+    static async Task SlowVisitorChecks()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "relay-slow-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        RelayState.DataDirectoryOverride = dir;
+        try {
+            string key = NewCode(), credential = "Bearer " + key;
+            WriteState(dir, "{\"origin\":\"" + PairOrigin + "\",\"active_key_hash\":\"" + Sha(key) + "\",\"forwarding_enabled\":true,\"pairing_finalized\":true}");
+            // These wait on real time limits and queue nothing for a browser, so they overlap the queue checks.
+            var waits = Task.WhenAll(StalledConnectorChecks(credential), DeadConnectorChecks(credential));
+            await QueueChecks(credential);
+            await Task.WhenAll(waits, TimeoutChecks(credential), RealSocketChecks(credential));
+            Check(BrowserPeer.TotalQueued == 0, "no queued bytes are left behind");
+        } finally {
+            RelayState.DataDirectoryOverride = null;
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+    static async Task QueueChecks(string credential)
+    {
+        var tunnel = new Tunnel(credential);
+        // Order, one send at a time, and everything queued goes out before the close.
+        var orderly = new LiveSocket { SendDelay = 1 };
+        var browser = await tunnel.Open(orderly);
+        for (int i = 0; i < 200; i++) tunnel.Data(browser, "m" + i);
+        tunnel.Socket.Push(new { type = "ws_close", id = browser.Id });
+        tunnel.Data(browser, "after close");
+        Check(await Until(() => orderly.Closed, 9000) && orderly.SentAtClose == 200 && orderly.Texts.SequenceEqual(Enumerable.Range(0, 200).Select(i => "m" + i)) && orderly.MostAtOnce == 1,
+            "messages arrive in order from a single sender, and all of them before the close");
+        Check(await Until(() => orderly.Aborted && tunnel.Closes(browser) == 1, 5000), "a browser that ignores the close is let go after a short grace period");
+
+        // Limit per browser.
+        var full = new LiveSocket { Stalled = true }; var fullPeer = await tunnel.Open(full);
+        var largest = new byte[RelayPolicy.WsLimit];
+        tunnel.Data(fullPeer, largest); tunnel.Data(fullPeer, largest);
+        Check(await Until(() => fullPeer.Queued == BrowserPeer.QueueLimit, 5000) && !full.Aborted, "two 8 MiB messages fit one browser's 16 MiB queue");
+        tunnel.Data(fullPeer, "x");
+        Check(await Until(() => full.Aborted && tunnel.Closes(fullPeer) == 1, 2000) && fullPeer.Queued == 0 && BrowserPeer.TotalQueued == 0 && !HaTunnel.Browsers.ContainsKey(fullPeer.Id),
+            "going over the limit closes that browser and frees its bytes");
+
+        // Shared limit: the slow browsers give way, not the one that keeps up.
+        var slowA = new LiveSocket { Stalled = true }; var slowB = new LiveSocket { Stalled = true }; var quick = new LiveSocket();
+        var a = await tunnel.Open(slowA); var b = await tunnel.Open(slowB); var c = await tunnel.Open(quick);
+        foreach (var slow in new[] { a, a, b, b }) tunnel.Data(slow, largest);
+        await Until(() => BrowserPeer.TotalQueued == BrowserPeer.TotalQueueLimit, 5000);
+        tunnel.Data(c, largest);
+        Check(await Until(() => quick.Sent.Count == 1, 5000) && quick.Sent.First().Length == RelayPolicy.WsLimit && !quick.Aborted, "an 8 MiB message to a browser with an empty queue is accepted even when others fill the shared limit");
+        Check(await Until(() => slowA.Aborted != slowB.Aborted && tunnel.Closes(a) + tunnel.Closes(b) == 1, 2000) && BrowserPeer.TotalQueued == BrowserPeer.QueueLimit, "the shared limit closes one browser, the one holding the most");
+        for (int i = 0; i < 70000; i++) a.Enqueue(new byte[0], WebSocketMessageType.Text);
+        for (int i = 0; i < 70000; i++) b.Enqueue(new byte[0], WebSocketMessageType.Text);
+        Check(await Until(() => slowA.Aborted && slowB.Aborted, 2000), "empty messages count towards the limit");
+        await Task.Delay(300);
+        Check(tunnel.Closes(browser) == 1 && tunnel.Closes(fullPeer) == 1 && tunnel.Closes(a) == 1 && tunnel.Closes(b) == 1 && tunnel.Closes(c) == 0 && tunnel.Alive, "each closed browser is reported with exactly one ws_close");
+
+        // Losing the tunnel frees what its browsers still had queued.
+        var last = await tunnel.Open(new LiveSocket { Stalled = true }); tunnel.Data(last, new byte[1000]);
+        await Until(() => last.Queued == 1000, 2000);
+        await tunnel.End();
+        Check(BrowserPeer.TotalQueued == 0 && quick.Aborted, "the end of the tunnel closes its browsers and frees their queues");
+    }
+    static async Task TimeoutChecks(string credential)
+    {
+        var tunnel = new Tunnel(credential);
+        var stuck = new LiveSocket { Stalled = true }; var quick = new LiveSocket();
+        var slow = await tunnel.Open(stuck); var other = await tunnel.Open(quick);
+        var closing = new LiveSocket { Stalled = true }; var closingPeer = await tunnel.Open(closing);
+        for (int i = 0; i < 20; i++) tunnel.Data(slow, new byte[1000]);
+        tunnel.Data(closingPeer, "never read"); tunnel.Socket.Push(new { type = "ws_close", id = closingPeer.Id });
+        await Until(() => slow.Queued > 0 && closingPeer.Queued > 0, 2000);
+        var since = Stopwatch.StartNew(); long worst = 0;
+        for (int i = 0; since.ElapsedMilliseconds < 8000; i++) {
+            var step = Stopwatch.StartNew(); int pongs = tunnel.Socket.Count("\"pong\"");
+            string id = Guid.NewGuid().ToString("N"); var reply = new PendingReply { Connector = tunnel.Peer }; HaTunnel.Requests[id] = reply;
+            typeof(ConnectorPeer).GetField("readinessUntil", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(tunnel.Peer, 0L);
+            tunnel.Data(slow, "more"); tunnel.Data(other, "n" + i);
+            tunnel.Socket.Push(new { type = "ping" }); tunnel.Socket.Push(new { type = "connector_ready" });
+            tunnel.Socket.Push(new { type = "http_response", id = id, status = 200, headers = new Dictionary<string, string>(), body = "" });
+            if (!await Until(() => reply.Completion.Task.IsCompleted && tunnel.Peer.IsReady && quick.Sent.Count == i + 1 && tunnel.Socket.Count("\"pong\"") > pongs, 5000)) throw new Exception("traffic stopped behind a stalled browser");
+            PendingReply ignored; HaTunnel.Requests.TryRemove(id, out ignored);
+            worst = Math.Max(worst, step.ElapsedMilliseconds); await Task.Delay(100);
+        }
+        Check(worst < 1000 && !stuck.Aborted, "pings, readiness, HTTP replies and a second browser keep working beside one that never reads (worst " + worst + " ms)");
+        Check(await Until(() => stuck.Aborted && closing.Aborted && tunnel.Closes(slow) > 0 && tunnel.Closes(closingPeer) > 0, 5000), "a browser that takes nothing for 10 s is closed, also when a close was waiting");
+        await Task.Delay(300);
+        Check(tunnel.Closes(slow) == 1 && tunnel.Closes(closingPeer) == 1 && tunnel.Closes(other) == 0 && slow.Queued == 0 && !quick.Aborted && tunnel.Alive, "a send timeout ends only that browser, reports it once and frees its bytes");
+        await tunnel.End();
+    }
+    static async Task StalledConnectorChecks(string credential)
+    {
+        var tunnel = new Tunnel(credential); var visitor = new LiveSocket();
+        var browser = await tunnel.Open(visitor);
+        tunnel.Socket.Stalled = true;
+        var watch = Stopwatch.StartNew();
+        var first = HaTunnel.Send(tunnel.Peer, new { type = "http_ack", id = "ack-one", sequence = 0 });
+        var second = HaTunnel.Send(tunnel.Peer, new { type = "http_ack", id = "ack-two", sequence = 0 });
+        visitor.Abort(); // its ws_close must still arrive once the connector reads again
+        while (watch.ElapsedMilliseconds < 13000) { tunnel.Socket.Push(new { type = "ping" }); tunnel.Socket.Push(new { type = "connector_ready" }); await Task.Delay(1000); }
+        Check(first.IsFaulted && (second.IsFaulted || second.IsCanceled), "a request gives up on a stalled connector after 10 s");
+        Check(tunnel.Alive && tunnel.Peer.IsReady, "a 13 s stall towards the connector does not close the tunnel");
+        tunnel.Socket.Resume();
+        Check(await Until(() => tunnel.Socket.Count("\"pong\"") > 0 && tunnel.Socket.Count("\"telemetry\"") > 0 && tunnel.Closes(browser) == 1, 2000) && tunnel.Socket.Count("\"pong\"") <= 2, "pong, telemetry and ws_close arrive once it reads again, without a pile of old pongs");
+        await HaTunnel.Send(tunnel.Peer, new { type = "http_ack", id = "ack-three", sequence = 0 });
+        Check(tunnel.Socket.Count("ack-three") == 1 && tunnel.Socket.Count("ack-two") == 0 && tunnel.Socket.MostAtOnce == 1, "later sends work and a request that gave up while waiting is not sent");
+        await tunnel.End();
+    }
+    static async Task DeadConnectorChecks(string credential)
+    {
+        var tunnel = new Tunnel(credential);
+        tunnel.Socket.Stalled = true;
+        tunnel.Socket.Push(new { type = "connector_ready" }); tunnel.Socket.Push(new { type = "ping" });
+        var watch = Stopwatch.StartNew();
+        Check(await Until(() => tunnel.Loop.IsCompleted, 25000) && watch.ElapsedMilliseconds > 15000 && tunnel.Socket.Aborted, "a dead connector is still dropped when its readiness runs out, even with a send stuck");
+        var broken = new Tunnel(credential);
+        broken.Socket.Push(new { type = "nonsense" });
+        Check(await Until(() => broken.Loop.IsCompleted, 2000) && broken.Socket.Aborted, "a protocol violation still closes the tunnel");
+    }
+    // The same over real WebSockets: HttpListener, because IIS is not available to this test.
+    static async Task RealSocketChecks(string credential)
+    {
+        int port; var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); probe.Start(); port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+        using (var listener = new HttpListener()) {
+            listener.Prefixes.Add("http://localhost:" + port + "/"); listener.Start();
+            Func<Task<Tuple<WebSocket, ClientWebSocket>>> pair = async () => {
+                var client = new ClientWebSocket(); var connecting = client.ConnectAsync(new Uri("ws://localhost:" + port + "/"), CancellationToken.None);
+                var accepted = await (await listener.GetContextAsync()).AcceptWebSocketAsync(null); await connecting;
+                return Tuple.Create(accepted.WebSocket, client);
+            };
+            var body = new string('b', 4 * 1024 * 1024);
+
+            var cancelled = await pair(); Task blocked;
+            using (var source = new CancellationTokenSource()) {
+                do blocked = cancelled.Item1.SendAsync(new ArraySegment<byte>(new byte[body.Length]), WebSocketMessageType.Binary, true, source.Token);
+                while (await Task.WhenAny(blocked, Task.Delay(1000)) == blocked);
+                source.Cancel();
+                Check(await Until(() => cancelled.Item1.State == WebSocketState.Aborted, 2000), "cancelling a send aborts a real .NET WebSocket, so the relay must not do it for one request");
+            }
+
+            var sockets = await pair(); var app = sockets.Item2;
+            var peer = new ConnectorPeer { Socket = sockets.Item1, Credential = credential }; var loop = HaTunnel.RunConnector(peer);
+            Func<string, Task> say = text => app.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(text)), WebSocketMessageType.Text, true, CancellationToken.None);
+            var requests = Enumerable.Range(0, 5).Select(i => HaTunnel.Send(peer, new { type = "http", id = "r" + i, body = body })).ToArray();
+            for (int i = 0; i < 13; i++) { await say("{\"type\":\"ping\"}"); await say("{\"type\":\"connector_ready\"}"); await Task.Delay(1000); }
+            Check(requests.Any(r => r.IsFaulted || r.IsCanceled) && peer.Socket.State == WebSocketState.Open && peer.IsReady, "a real connector that reads nothing for 13 s keeps its tunnel while requests time out");
+            string kinds = "";
+            while (!kinds.Contains("pong")) { string text = Encoding.UTF8.GetString((await RelayPolicy.Read(app, RelayPolicy.FrameLimit, 5000, CancellationToken.None)).Item1); kinds += text.Substring(0, Math.Min(text.Length, 24)); }
+            Check(kinds.Contains("http"), "its queued messages and the pong arrive when it reads again");
+
+            // A real browser gets everything queued before the close, then a normal close.
+            var visitor = await pair(); var browser = new BrowserPeer { Id = NewCode().Substring(0, 32), Socket = visitor.Item1, Connector = peer };
+            var serving = HaTunnel.RunBrowser(browser, HaTunnel.WsOpenFrame(browser.Id, "/api/websocket", new Dictionary<string, string>(), null, false));
+            await say("{\"type\":\"ws_ready\",\"id\":\"" + browser.Id + "\"}"); await browser.Ready.Task;
+            for (int i = 0; i < 3; i++) await say("{\"type\":\"ws_data\",\"id\":\"" + browser.Id + "\",\"kind\":\"binary\",\"data\":\"" + Convert.ToBase64String(new byte[3000000 + i]) + "\"}");
+            await say("{\"type\":\"ws_close\",\"id\":\"" + browser.Id + "\"}");
+            bool complete = true;
+            for (int i = 0; i < 3; i++) complete &= (await RelayPolicy.Read(visitor.Item2, RelayPolicy.WsLimit, 5000, CancellationToken.None)).Item1.Length == 3000000 + i;
+            Check(complete && await RelayPolicy.Read(visitor.Item2, RelayPolicy.WsLimit, 5000, CancellationToken.None) == null && visitor.Item2.CloseStatus == WebSocketCloseStatus.NormalClosure, "a real browser gets every queued message and then a normal close");
+            await visitor.Item2.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+            Check(await Task.WhenAny(serving, Task.Delay(1500)) == serving, "the browser's slot is free as soon as it answers the close");
+            HaTunnel.Disconnect(peer); await loop; app.Dispose();
+        }
     }
 
     // Synthetic pairing fixtures: random setup codes, a throwaway App_Data folder, and the app's side
@@ -320,7 +557,6 @@ public static class RelayTests
             RelayState.BootstrapSetting = () => System.Configuration.ConfigurationManager.AppSettings["HaTunnelBootstrapCodeHash"];
             try { Directory.Delete(dir, true); } catch { }
         }
-        Console.WriteLine(tests + " checks passed");
     }
     static string Sha256Hex(byte[] value) { using (var sha = System.Security.Cryptography.SHA256.Create()) return Hex(sha.ComputeHash(value)); }
 }

@@ -233,7 +233,7 @@ public static class RelayPolicy
 public static class RelayBuild
 {
     // Keep this aligned with release-manifest.json when publishing a relay build.
-    public const string Version = "0.5.8";
+    public const string Version = "0.5.9";
     // Pairing actions this build supports, so the app can tell what an older relay lacks.
     public static readonly string[] Features = { "rotate", "unpair", "blocks", "refused" };
     public static bool NativeClients { get { return ConfigurationManager.AppSettings["HaTunnelNativeClientsEnabled"] == "true"; } }
@@ -319,13 +319,139 @@ public class ConnectorPeer
     public string Credential;
     public CancellationTokenSource Lifetime = new CancellationTokenSource();
     public SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
+
+    // Pings are answered here, not in the receive loop, so a slow send never stops the loop. Pings that
+    // arrive while an answer is still being sent share the next one, so nothing piles up.
+    readonly SemaphoreSlim pings = new SemaphoreSlim(0);
+    public void PingReceived() { if (pings.CurrentCount == 0) pings.Release(); }
+    public async Task AnswerPings() {
+        try {
+            while (true) {
+                await pings.WaitAsync(Lifetime.Token).ConfigureAwait(false);
+                await HaTunnel.SendControl(this, new { type = "pong" }).ConfigureAwait(false);
+                await HaTunnel.SendControl(this, HaTunnel.Telemetry()).ConfigureAwait(false);
+            }
+        } catch {
+            // Only the end of the tunnel, or a broken connector socket, gets here.
+            if (!Lifetime.IsCancellationRequested) HaTunnel.Disconnect(this);
+        }
+    }
 }
+// One visitor's WebSocket. The connector loop only queues messages here; a single sender task per
+// browser writes them in order, so a visitor that stops reading holds up nobody else.
 public class BrowserPeer
 {
+    public const long QueueLimit = 16 * 1024 * 1024, TotalQueueLimit = 32 * 1024 * 1024;
+    // Tiny messages count as this many bytes, so a flood of empty ones is bounded too.
+    const int MinimumCost = 256;
+    public const int SendTimeout = 10000, CloseGrace = 2000;
+    sealed class Outgoing { public byte[] Data; public WebSocketMessageType Kind; public long Cost; }
+
+    // Guards the queue fields of every browser and the shared total; held only for bookkeeping.
+    static readonly object QueueGate = new object();
+    static long totalQueued;
+    public static long TotalQueued { get { lock (QueueGate) return totalQueued; } }
+
+    public string Id;
     public WebSocket Socket;
     public ConnectorPeer Connector;
-    public SemaphoreSlim SendLock = new SemaphoreSlim(1, 1);
     public TaskCompletionSource<bool> Ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly Queue<Outgoing> queue = new Queue<Outgoing>();
+    readonly TaskCompletionSource<bool> released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    long queued;
+    bool sending, closing, ended;
+    Stopwatch closingFor;
+    Task goodbye;
+    public long Queued { get { lock (QueueGate) return queued; } }
+
+    // Never blocks. A message that would take this browser over its own limit ends this browser. When the
+    // shared limit is reached, the browser holding the most ends, so slow visitors can't use up the space
+    // of one that keeps up: a browser with nothing queued always gets its message accepted.
+    public void Enqueue(byte[] data, WebSocketMessageType kind)
+    {
+        var over = new List<BrowserPeer>();
+        lock (QueueGate) {
+            if (ended || closing) return;
+            long cost = Math.Max(data.Length, MinimumCost);
+            if (queued != 0 && queued + cost > QueueLimit) { Release(); over.Add(this); }
+            while (!ended && totalQueued + cost > TotalQueueLimit) {
+                var largest = HaTunnel.Browsers.Values.Where(p => p != this && p.queued > 0).OrderByDescending(p => p.queued).FirstOrDefault();
+                if (largest == null || (queued != 0 && queued + cost >= largest.queued)) largest = this;
+                largest.Release(); over.Add(largest);
+            }
+            if (!ended) {
+                queue.Enqueue(new Outgoing { Data = data, Kind = kind, Cost = cost });
+                queued += cost; totalQueued += cost;
+                StartSender();
+            }
+        }
+        foreach (var browser in over) HaTunnel.EndBrowser(browser);
+    }
+    // The app closed this socket: send what is already queued, within the send timeout, then close.
+    public void CloseAfterQueue()
+    {
+        lock (QueueGate) {
+            if (ended || closing) return;
+            closing = true; closingFor = Stopwatch.StartNew();
+            StartSender();
+        }
+    }
+    // Drops the queue and gives its bytes back. Nothing is accepted or sent afterwards.
+    public void Release()
+    {
+        lock (QueueGate) {
+            if (ended) return;
+            ended = true; totalQueued -= queued; queued = 0; queue.Clear();
+        }
+        released.TrySetResult(true);
+    }
+    // Aborts the socket and sends the connector one ws_close, however many times and from wherever it is called.
+    public Task Goodbye()
+    {
+        lock (QueueGate) {
+            if (goodbye == null) goodbye = Task.Run(async () => {
+                try { Socket.Abort(); } catch { }
+                try { await HaTunnel.SendControl(Connector, new { type = "ws_close", id = Id }).ConfigureAwait(false); } catch { }
+            });
+            return goodbye;
+        }
+    }
+    // Task.Run keeps the sender off the ASP.NET context of whichever request queued the message.
+    void StartSender() { if (!sending) { sending = true; Task.Run(() => SendQueue()); } }
+    async Task SendQueue()
+    {
+        while (true) {
+            Outgoing next = null; int wait = SendTimeout;
+            lock (QueueGate) {
+                if (ended) return;
+                if (queue.Count == 0 && !closing) { sending = false; return; }
+                // A message stays queued, and counted, until it has been sent.
+                if (queue.Count != 0) next = queue.Peek();
+                if (closing) wait = (int)Math.Max(0, SendTimeout - closingFor.ElapsedMilliseconds);
+            }
+            if (next == null) {
+                // A close frame rather than an abort, so the last messages aren't lost on the way.
+                if (await Completes(() => Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None), wait).ConfigureAwait(false))
+                    await Task.WhenAny(released.Task, Task.Delay(CloseGrace)).ConfigureAwait(false);
+                break;
+            }
+            if (!await Completes(() => Socket.SendAsync(new ArraySegment<byte>(next.Data), next.Kind, true, CancellationToken.None), wait).ConfigureAwait(false)) break;
+            lock (QueueGate) {
+                if (ended) return;
+                queue.Dequeue(); queued -= next.Cost; totalQueued -= next.Cost;
+            }
+        }
+        var ignored = HaTunnel.EndBrowser(this);
+    }
+    static async Task<bool> Completes(Func<Task> start, int wait)
+    {
+        try {
+            var work = start();
+            if (work != await Task.WhenAny(work, Task.Delay(wait)).ConfigureAwait(false)) { HaTunnel.Observe(work); return false; }
+            await work.ConfigureAwait(false);
+            return true;
+        } catch { return false; }
+    }
 }
 public class PendingReply
 {
@@ -434,7 +560,7 @@ public static class HaTunnel
         lock (Gate) { if (Connector == peer) Connector = null; }
         peer.Lifetime.Cancel();
         foreach (var pending in Requests.Values.Where(p => p.Connector == peer)) pending.Fail(new IOException("Connector unavailable"));
-        foreach (var browser in Browsers.Values.Where(p => p.Connector == peer)) { browser.Ready.TrySetResult(false); browser.Socket.Abort(); }
+        foreach (var browser in Browsers.Values.Where(p => p.Connector == peer)) { browser.Release(); browser.Ready.TrySetResult(false); browser.Socket.Abort(); }
         peer.Socket.Abort();
         Trace.TraceInformation("HA relay connector disconnected");
     }
@@ -449,17 +575,93 @@ public static class HaTunnel
         return frame;
     }
 
-    public static async Task Send(ConnectorPeer peer, object message)
+    // For one request or one browser: gives up after 10 s, which fails only that request or browser.
+    public static Task Send(ConnectorPeer peer, object message) { return Send(peer, message, 10000); }
+    // For pong, telemetry and ws_close, which must arrive: waits for as long as the tunnel lives.
+    public static Task SendControl(ConnectorPeer peer, object message) { return Send(peer, message, Timeout.Infinite); }
+    static async Task Send(ConnectorPeer peer, object message, int timeout)
     {
         if (peer == null || peer.Lifetime.IsCancellationRequested) throw new IOException();
         byte[] bytes = RelayPolicy.Utf8.GetBytes(RelayPolicy.Json().Serialize(message));
         if (bytes.Length > RelayPolicy.FrameLimit) throw new InvalidDataException();
         using (var timer = CancellationTokenSource.CreateLinkedTokenSource(peer.Lifetime.Token)) {
-            timer.CancelAfter(10000);
-            await peer.SendLock.WaitAsync(timer.Token);
-            try { await peer.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timer.Token); }
-            finally { peer.SendLock.Release(); }
+            timer.CancelAfter(timeout);
+            await peer.SendLock.WaitAsync(timer.Token).ConfigureAwait(false);
+            // From here the message is on its way and is never cancelled for one caller; the caller only
+            // stops waiting. Task.Run because the write can outlive the request that started it.
+            var write = Task.Run(() => Write(peer, bytes));
+            if (await Task.WhenAny(write, Task.Delay(Timeout.Infinite, timer.Token)).ConfigureAwait(false) != write) { Observe(write); throw new TimeoutException(); }
+            await write.ConfigureAwait(false);
         }
+    }
+    // Cancelling SendAsync aborts the whole socket, both ASP.NET's (AspNetWebSocket) and HttpListener's
+    // (checked on .NET Framework 4.8.1; RelayTests.cs repeats the second). So the only token here is the
+    // tunnel's own. A dead connector is still found by the readiness (20 s) and receive (60 s) limits.
+    static async Task Write(ConnectorPeer peer, byte[] bytes)
+    {
+        try { await peer.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, peer.Lifetime.Token).ConfigureAwait(false); }
+        catch { if (!peer.Lifetime.IsCancellationRequested) Disconnect(peer); throw; }
+        finally { peer.SendLock.Release(); }
+    }
+    public static void Observe(Task abandoned) { abandoned.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted); }
+    // Ends one browser and nothing else. The returned task finishes once the connector has been told.
+    public static Task EndBrowser(BrowserPeer browser)
+    {
+        browser.Release();
+        BrowserPeer ignored; if (browser.Id != null) Browsers.TryRemove(browser.Id, out ignored);
+        browser.Ready.TrySetResult(false);
+        return browser.Goodbye();
+    }
+    // Reads the connector until the tunnel ends. Nothing in this loop waits for a browser or for a send:
+    // one stalled visitor would otherwise hold up pings, readiness and everybody else.
+    public static async Task RunConnector(ConnectorPeer peer)
+    {
+        Task readinessWatch = peer.WatchReadiness(), pings = Task.Run(() => peer.AnswerPings());
+        try {
+            while (!peer.Lifetime.IsCancellationRequested) {
+                var frame = await RelayPolicy.Read(peer.Socket, RelayPolicy.FrameLimit, 60000, peer.Lifetime.Token);
+                if (frame == null) break;
+                if (frame.Item2 != WebSocketMessageType.Text || !RelayPolicy.KeyAllowed(peer.Credential)) throw new InvalidDataException();
+                var msg = RelayPolicy.Parse(RelayPolicy.Utf8.GetString(frame.Item1));
+                string type = (string)msg["type"];
+                if (type == "connector_ready") { peer.RenewReadiness(); continue; }
+                if (type == "ping") { peer.PingReceived(); continue; }
+                string id = (string)msg["id"];
+                if (type.StartsWith("http_")) {
+                    PendingReply completion;
+                    if (Requests.TryGetValue(id, out completion) && completion.Connector == peer) {
+                        if (type == "http_response") completion.Completion.TrySetResult(msg);
+                        else completion.StreamMessage(msg);
+                    }
+                } else {
+                    BrowserPeer browser;
+                    if (!Browsers.TryGetValue(id, out browser) || browser.Connector != peer) continue;
+                    if (type == "ws_ready") browser.Ready.TrySetResult(true);
+                    else if (type == "ws_close") { browser.Ready.TrySetResult(false); browser.CloseAfterQueue(); }
+                    else if (type == "ws_data") browser.Enqueue(RelayPolicy.Payload(msg["data"], RelayPolicy.WsLimit), (string)msg["kind"] == "binary" ? WebSocketMessageType.Binary : WebSocketMessageType.Text);
+                }
+            }
+        } catch { Trace.TraceWarning("HA relay connector ended or invalid message rejected"); }
+        finally { Disconnect(peer); }
+        await readinessWatch; await pings;
+    }
+    // Passes one browser's messages to the connector until either side ends it.
+    public static async Task RunBrowser(BrowserPeer browser, object open)
+    {
+        var connector = browser.Connector;
+        Browsers[browser.Id] = browser;
+        try {
+            await Send(connector, open);
+            if (await Task.WhenAny(browser.Ready.Task, Task.Delay(15000, connector.Lifetime.Token)) != browser.Ready.Task || !await browser.Ready.Task) throw new IOException();
+            var started = DateTime.UtcNow;
+            while (!connector.Lifetime.IsCancellationRequested && (DateTime.UtcNow - started).TotalMinutes < 30) {
+                var frame = await RelayPolicy.Read(browser.Socket, RelayPolicy.WsLimit, 90000, connector.Lifetime.Token);
+                if (frame == null) break;
+                if (frame.Item2 == WebSocketMessageType.Text) RelayPolicy.Utf8.GetString(frame.Item1);
+                await Send(connector, new { type = "ws_data", id = browser.Id, kind = frame.Item2 == WebSocketMessageType.Binary ? "binary" : "text", data = Convert.ToBase64String(frame.Item1) });
+            }
+        } catch { Trace.TraceInformation("HA relay browser connection ended"); }
+        await EndBrowser(browser);
     }
     // Every error the relay sends has a body and a content type. A bare 502/503 makes Safari, and
     // above all a home-screen web app, offer the response as a download named after the URL
@@ -548,48 +750,7 @@ public class HaConnect : HttpTaskAsyncHandler
             var peer = new ConnectorPeer { Socket = ws.WebSocket, Credential = credential };
             if (!HaTunnel.Register(peer)) { peer.Socket.Abort(); return; }
             Trace.TraceInformation("HA relay connector connected");
-            Task readinessWatch = peer.WatchReadiness();
-            try {
-                while (!peer.Lifetime.IsCancellationRequested) {
-                    var frame = await RelayPolicy.Read(peer.Socket, RelayPolicy.FrameLimit, 60000, peer.Lifetime.Token);
-                    if (frame == null) break;
-                    if (frame.Item2 != WebSocketMessageType.Text || !RelayPolicy.KeyAllowed(peer.Credential)) throw new InvalidDataException();
-                    var msg = RelayPolicy.Parse(RelayPolicy.Utf8.GetString(frame.Item1));
-                    string type = (string)msg["type"];
-                    if (type == "connector_ready") { peer.RenewReadiness(); continue; }
-                    if (type == "ping") { await HaTunnel.Send(peer, new { type = "pong" }); await HaTunnel.Send(peer, HaTunnel.Telemetry()); continue; }
-                    string id = (string)msg["id"];
-                    if (type.StartsWith("http_")) {
-                        PendingReply completion;
-                        if (HaTunnel.Requests.TryGetValue(id, out completion) && completion.Connector == peer) {
-                            if (type == "http_response") completion.Completion.TrySetResult(msg);
-                            else completion.StreamMessage(msg);
-                        }
-                    } else {
-                        BrowserPeer browser;
-                        if (!HaTunnel.Browsers.TryGetValue(id, out browser) || browser.Connector != peer) continue;
-                        if (type == "ws_ready") browser.Ready.TrySetResult(true);
-                        else if (type == "ws_close") { browser.Ready.TrySetResult(false); browser.Socket.Abort(); }
-                        else if (type == "ws_data") {
-                            var bytes = RelayPolicy.Payload(msg["data"], RelayPolicy.WsLimit);
-                            try {
-                                using (var timer = CancellationTokenSource.CreateLinkedTokenSource(peer.Lifetime.Token)) {
-                                    timer.CancelAfter(10000);
-                                    await browser.SendLock.WaitAsync(timer.Token);
-                                    try { await browser.Socket.SendAsync(new ArraySegment<byte>(bytes), (string)msg["kind"] == "binary" ? WebSocketMessageType.Binary : WebSocketMessageType.Text, true, timer.Token); }
-                                    finally { browser.SendLock.Release(); }
-                                }
-                            } catch {
-                                // A closed/slow browser must not tear down the household's tunnel.
-                                BrowserPeer removed; HaTunnel.Browsers.TryRemove(id, out removed);
-                                browser.Socket.Abort();
-                            }
-                        }
-                    }
-                }
-            } catch { Trace.TraceWarning("HA relay connector ended or invalid message rejected"); }
-            finally { HaTunnel.Disconnect(peer); }
-            await readinessWatch;
+            await HaTunnel.RunConnector(peer);
         });
         return Task.FromResult(0);
     }
@@ -652,24 +813,8 @@ public class HaRelay : HttpTaskAsyncHandler
             try {
                 context.AcceptWebSocketRequest(async ws => {
                     using (lease) {
-                        var browser = new BrowserPeer { Socket = ws.WebSocket, Connector = connector };
-                        HaTunnel.Browsers[id] = browser;
-                        try {
-                            await HaTunnel.Send(connector, HaTunnel.WsOpenFrame(id, path, headers, context.Request.UserHostAddress, nativeClient));
-                            if (await Task.WhenAny(browser.Ready.Task, Task.Delay(15000, connector.Lifetime.Token)) != browser.Ready.Task || !await browser.Ready.Task) throw new IOException();
-                            var started = DateTime.UtcNow;
-                            while (!connector.Lifetime.IsCancellationRequested && (DateTime.UtcNow - started).TotalMinutes < 30) {
-                                var frame = await RelayPolicy.Read(browser.Socket, RelayPolicy.WsLimit, 90000, connector.Lifetime.Token);
-                                if (frame == null) break;
-                                if (frame.Item2 == WebSocketMessageType.Text) RelayPolicy.Utf8.GetString(frame.Item1);
-                                await HaTunnel.Send(connector, new { type = "ws_data", id = id, kind = frame.Item2 == WebSocketMessageType.Binary ? "binary" : "text", data = Convert.ToBase64String(frame.Item1) });
-                            }
-                        } catch { Trace.TraceInformation("HA relay browser connection ended"); }
-                        finally {
-                            BrowserPeer ignored; HaTunnel.Browsers.TryRemove(id, out ignored);
-                            browser.Socket.Abort();
-                        }
-                        try { await HaTunnel.Send(connector, new { type = "ws_close", id = id }); } catch { }
+                        var browser = new BrowserPeer { Id = id, Socket = ws.WebSocket, Connector = connector };
+                        await HaTunnel.RunBrowser(browser, HaTunnel.WsOpenFrame(id, path, headers, context.Request.UserHostAddress, nativeClient));
                     }
                 });
                 context.Items["HaWsAccepted"] = true;
