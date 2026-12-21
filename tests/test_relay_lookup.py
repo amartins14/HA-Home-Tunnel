@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import ssl
@@ -32,6 +33,19 @@ HOST = "relay.example.test"
 KEY = "c" * 64
 STATS = {"requests": 0, "errors_4xx": 0, "errors_5xx": 0, "response_bytes": 0, "active_http": 0, "active_ws": 0,
          "queued_http": 0, "events_dropped": 0, "uptime_seconds": 1, "forwarding_enabled": 1}
+# Every logger the app defines, read from its source so a new one is covered too; root is there for
+# direct logging.warning() calls.
+APP_LOGGERS = {"root"}.union(*(re.findall(r'getLogger\("([^"]+)"\)', path.read_text(encoding="utf-8"))
+                               for path in (ROOT / "home-assistant" / "connector").glob("*.py")))
+
+
+def app_output(logs):
+    """What the app itself logged, tracebacks included, out of everything assertLogs() captured.
+
+    The stand-in relay runs in the same event loop, so asyncio and aiohttp log its errors as well. Those
+    tracebacks differ per system (on Linux one names asyncio's _accept_connection2) and say nothing
+    about the app."""
+    return "\n".join(line for record, line in zip(logs.records, logs.output, strict=True) if record.name in APP_LOGGERS)
 
 
 def find_openssl():
@@ -305,7 +319,7 @@ class RelayLookupTests(RelayTestCase):
         with self.assertLogs(level=logging.INFO) as logs:
             await self.verified_tunnel()
             self.assertEqual((await service.relay_request(self.connection, "version"))[0], 200)
-        text = "\n".join(logs.output)
+        text = app_output(logs)
         self.assertIn("Relay name lookup failed; using the last known address", text)
         for secret in (HOST, "127.0.0.1", KEY, "sentinel-exception-text", "https://", "wss://"):
             self.assertNotIn(secret, text)
@@ -436,10 +450,10 @@ class WrongAddressTests(RelayTestCase):
         self.restart()
         with self.assertLogs(level=logging.INFO) as logs:
             await self.verified_tunnel()
-            await until(lambda: "keeping the tunnel" in "\n".join(logs.output))
+            await until(lambda: "keeping the tunnel" in app_output(logs))
         self.assertEqual((old.connects, self.relay.connects), (1, 2))
         self.assertEqual(self.saved(), ["127.0.0.1"])
-        text = "\n".join(logs.output)
+        text = app_output(logs)
         self.assertIn("No relay accepted the connector at the looked-up address (HTTP 200)", text)
         self.assertEqual(text.count("keeping the tunnel"), 1)
         for secret in (HOST, "127.0.0.", KEY, "sentinel", "https://", "wss://"):

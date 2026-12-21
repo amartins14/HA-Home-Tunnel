@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+import re
 import socket
 import ssl
 import tempfile
@@ -51,6 +52,34 @@ class KindTests(unittest.TestCase):
             self.assertIsNone(relayfailure.valid_kind(bad))
 
 
+class AppOutputTests(unittest.TestCase):
+    """The privacy checks read the app's own log lines: all of them, and nothing else."""
+    def test_every_app_logger_is_covered(self):
+        self.assertLessEqual({connector.LOG.name, service.LOG.name, relaydns.LOG.name}, harness.APP_LOGGERS)
+        for path in (harness.ROOT / "home-assistant" / "connector").glob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            self.assertEqual(source.count("getLogger("), len(re.findall(r'getLogger\("[^"]+"\)', source)),
+                             f"{path.name}: name the logger with a plain string, so APP_LOGGERS finds it")
+
+    def test_other_loggers_neither_fail_nor_hide_a_check(self):
+        other = logging.getLogger("asyncio")
+        for log in (logging.getLogger(name) for name in sorted(harness.APP_LOGGERS)):
+            with self.subTest(logger=log.name), self.assertLogs(level=logging.INFO) as logs:
+                other.error("_accept_connection2")
+                try:
+                    raise OSError("sentinel")
+                except OSError:
+                    log.warning("leak", exc_info=True)
+                other.error("_accept_connection2")
+            text = harness.app_output(logs)
+            self.assertIn("leak", text)
+            self.assertIn("sentinel", text, "a traceback the app logs is checked too")
+            self.assertNotIn("_connect", text)
+        with self.assertLogs(level=logging.INFO) as logs:
+            other.error("Tunnel unavailable (TLS, sentinel)")
+        self.assertEqual(harness.app_output(logs), "", "another logger can't stand in for the app's own line")
+
+
 class RealFailureTests(harness.RelayTestCase):
     """The real connect() and relay_request() against the stand-in relay."""
     async def attempts(self, count=2):
@@ -72,7 +101,7 @@ class RealFailureTests(harness.RelayTestCase):
                 await service.relay_request(self.connection, "version")
             except aiohttp.ClientError:
                 pass
-        return "\n".join(logs.output), json.loads((self.state / "status.json").read_text())
+        return harness.app_output(logs), json.loads((self.state / "status.json").read_text())
 
     async def check(self, kind, label):
         with patch.object(service, "RELAY_FAILURES", {}):
