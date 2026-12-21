@@ -10,6 +10,7 @@ import signal
 import ssl
 import time
 import zlib
+from collections import deque
 from pathlib import Path
 import aiohttp
 from yarl import URL
@@ -34,6 +35,9 @@ PUBLIC_CHECK_TIMEOUT = 15
 PUBLIC_CHECK_FAILURES = 2
 PUBLIC_CHECK_START_DELAY = 15
 HEARTBEAT_INTERVAL = 5
+PONG_TIMEOUT = 45
+SEND_TIMEOUT = 10
+MAX_NOTICES = 1024
 
 def write_runtime_status(connection, forwarding_enabled=False, error=None):
     try:
@@ -152,11 +156,32 @@ async def refresh_country_guard():
         await asyncio.sleep(COUNTRY_REFRESH_INTERVAL)
 
 
+class Frame:
+    """One message waiting to be written to the relay."""
+    __slots__ = ("message", "written", "done")
+
+    def __init__(self, message, done=None):
+        self.message, self.done = message, done
+        # True once the message was handed to the transport. The relay then gets it whole, even if
+        # whoever sent it stopped waiting.
+        self.written = False
+
+    def finish(self, error=None):
+        if self.done is not None and not self.done.done():
+            if error is None:
+                self.done.set_result(None)
+            else:
+                self.done.set_exception(error)
+
+
 class Connector:
     def __init__(self, tunnel, local):
         self.tunnel, self.local = tunnel, local
         self.sockets, self.jobs = {}, {}
-        self.send_lock = asyncio.Lock()
+        # One task writes to the relay: notices (heartbeats, refusals, aborts, closes) before data.
+        self.notices, self.data = deque(), deque()
+        self.writer = None
+        self.writing = self.stopped = False
         self.http_acks = {}
         self.last_pong = time.monotonic()
         self.started = self.last_pong
@@ -164,16 +189,97 @@ class Connector:
         self.probe_path = None
         self.probe_seen = False
 
+    def queue(self, message):
+        """Queue page data. Pass the frame to sent() to wait for it."""
+        frame = Frame(message, asyncio.get_running_loop().create_future())
+        if self.stopped:
+            frame.finish(ConnectionError("tunnel closed"))
+        else:
+            self.data.append(frame)
+            self.start_writer()
+        return frame
+
+    async def sent(self, frame):
+        """Wait until the frame is written. After SEND_TIMEOUT only this frame is given up: it leaves
+        the queue, or if it was already being written it still reaches the relay (frame.written)."""
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT):
+                await frame.done
+        finally:
+            if not frame.written and frame in self.data:
+                self.data.remove(frame)
+
     async def send(self, message):
-        async with asyncio.timeout(10):
-            async with self.send_lock:
-                await self.tunnel.send_json(message)
-            self.frames_out += 1
-            if message.get("type") == "ws_data":
-                self.bytes_out += len(payload(message["data"], MAX_WS))
+        await self.sent(self.queue(message))
+
+    def post(self, message):
+        """Queue a small notice ahead of page data, without waiting for it."""
+        if not self.stopped:
+            self.notices.append(Frame(message))
+            self.start_writer()
+
+    def post_once(self, message):
+        """Like post(), unless the same notice is still waiting."""
+        if not any(frame.message == message for frame in self.notices):
+            self.post(message)
+
+    def refuse(self, message, status):
+        """Turn a request away without holding up the receive loop."""
+        if len(self.notices) >= MAX_NOTICES:
+            LOG.warning("Relay is not reading; refusal dropped")  # the relay times the request out itself
+            return
+        self.post({"type": "http_response", "id": message["id"], "status": status, "headers": {}, "body": ""}
+                  if message["type"] == "http" else {"type": "ws_close", "id": message["id"]})
+
+    def start_writer(self):
+        if not self.writing:
+            self.writing = True
+            self.writer = asyncio.Task(self.write(), loop=asyncio.get_running_loop(), eager_start=True)
+
+    async def write(self):
+        """Write queued frames until none are left. Only this task writes messages to the tunnel, and
+        only the end of the tunnel cancels it: aiohttp shares one drain waiter per connection, so
+        cancelling one blocked send would also cancel every later one."""
+        frame = None
+        try:
+            while self.notices or self.data:
+                frame = (self.notices or self.data).popleft()
+                frame.written = True
+                try:
+                    await self.tunnel.send_json(frame.message)
+                except (ConnectionError, aiohttp.ClientError):
+                    raise
+                except Exception as error:
+                    LOG.warning("Relay frame not sent (%s)", type(error).__name__)
+                    frame.written = False
+                    frame.finish(error)
+                    continue
+                self.frames_out += 1
+                if frame.message["type"] == "ws_data":
+                    self.bytes_out += len(payload(frame.message["data"], MAX_WS))
+                frame.finish()
+            self.writing = False
+        except BaseException as error:
+            # The transport is broken, or the tunnel is ending.
+            frame.finish(ConnectionError("tunnel closed"))
+            closing = self.stopped
+            self.stop_sending()
+            if not closing:
+                LOG.warning("Tunnel transport failed (%s)", type(error).__name__)
+                await self.tunnel.close()
+            if isinstance(error, asyncio.CancelledError):
+                raise
+
+    def stop_sending(self):
+        """Fail everything still queued and accept nothing more."""
+        self.stopped = True
+        for frame in self.data:
+            frame.finish(ConnectionError("tunnel closed"))
+        self.data.clear()
+        self.notices.clear()
 
     async def http(self, message):
-        streaming = False
+        start = end = None
         try:
             headers = forwarded(message)
             if message["method"] in {"GET", "HEAD"} and message["path"].startswith(("/local/", "/static/", "/frontend_")):
@@ -198,8 +304,8 @@ class Connector:
                 # it fails. Compressed or over-size bodies still stream through the same bounded path.
                 live_stream = not has_length and (content_type.startswith("multipart/x-mixed-replace") or content_type.startswith("text/event-stream"))
                 if encoding == "gzip" or length > MAX_HTTP or live_stream:
-                    streaming = True
-                    await self.send({"type":"http_start", "id":message["id"], "status":response.status, "headers":{k:v for k,v in response.headers.items() if k.lower() in RESPONSE_HEADERS}})
+                    start = self.queue({"type":"http_start", "id":message["id"], "status":response.status, "headers":{k:v for k,v in response.headers.items() if k.lower() in RESPONSE_HEADERS}})
+                    await self.sent(start)
                     total = decoded = sequence = 0
                     inflater = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" and message["method"] != "HEAD" and response.status not in {204,304} else None
                     async for block in response.content.iter_chunked(HTTP_CHUNK):
@@ -217,7 +323,8 @@ class Connector:
                         async with asyncio.timeout(10): await event.wait()
                         sequence += 1
                     if inflater and not inflater.eof: raise ProtocolError("incomplete gzip response")
-                    await self.send({"type":"http_end", "id":message["id"], "sequence":sequence})
+                    end = self.queue({"type":"http_end", "id":message["id"], "sequence":sequence})
+                    await self.sent(end)
                     return
                 body = await bounded_read(response.content, MAX_HTTP)
                 if login_step:
@@ -225,13 +332,21 @@ class Connector:
                 reply = {"type": "http_response", "id": message["id"], "status": response.status, "headers": {key: value for key, value in response.headers.items() if key.lower() in RESPONSE_HEADERS}, "body": base64.b64encode(body).decode()}
         except Exception:
             LOG.warning("HTTP relay failed")
-            if streaming:
-                await self.send({"type":"http_abort", "id":message["id"]})
-                return
-            reply = {"type": "http_response", "id": message["id"], "status": 502, "headers": {}, "body": ""}
+            # The relay drops the tunnel on an abort for a response that hasn't started or has ended.
+            if start is None or not start.written:
+                self.refuse(message, 502)
+            elif end is None or not end.written:
+                self.post({"type":"http_abort", "id":message["id"]})
+            return
         finally:
             self.http_acks.pop(message["id"], None)
-        await self.send(reply)
+        frame = self.queue(reply)
+        try:
+            await self.sent(frame)
+        except Exception:
+            LOG.warning("HTTP reply not sent in time")
+            if not frame.written:
+                self.refuse(message, 502)
 
     async def websocket(self, message):
         connection_id = message["id"]
@@ -267,10 +382,7 @@ class Connector:
         finally:
             METRICS.closed(connection_id)
             self.sockets.pop(connection_id, None)
-            try:
-                await self.send({"type": "ws_close", "id": connection_id})
-            except Exception:
-                pass
+            self.post({"type": "ws_close", "id": connection_id})
 
     def spawn(self, message, coroutine):
         request_id = message["id"]
@@ -281,9 +393,9 @@ class Connector:
         self.jobs[request_id] = (message["type"], task)
         def done(task):
             self.jobs.pop(request_id, None)
+            # One request's failure is never a reason to drop the tunnel for everyone.
             if not task.cancelled() and task.exception():
-                LOG.warning("Relay task ended")
-                asyncio.create_task(self.tunnel.close())
+                LOG.warning("Relay task ended (%s)", type(task.exception()).__name__)
         task.add_done_callback(done)
 
     async def dispatch(self, raw):
@@ -326,13 +438,12 @@ class Connector:
                 code = GUARD.denied(message.get("client_ip"))
                 if code:
                     METRICS.country_denied(message.get("client_ip"), code, message.get("path"))
-                    await self.send({"type": "http_response", "id": message["id"], "status": 403, "headers": {}, "body": ""}
-                                    if kind == "http" else {"type": "ws_close", "id": message["id"]})
+                    self.refuse(message, 403)
                     return
             count = sum(job_kind == kind for job_kind, _ in self.jobs.values())
             maximum = MAX_HTTP_JOBS if kind == "http" else MAX_WEBSOCKETS
             if count >= maximum:
-                await self.send({"type": "http_response", "id": message["id"], "status": 503, "headers": {}, "body": ""} if kind == "http" else {"type": "ws_close", "id": message["id"]})
+                self.refuse(message, 503)
                 return
             self.spawn(message, self.http(message) if kind == "http" else self.websocket(message))
         elif kind == "pong":
@@ -363,17 +474,15 @@ class Connector:
     async def heartbeat(self):
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
-            if not METRICS.audit_ok or time.monotonic() - self.last_pong > 45:
+            if not METRICS.audit_ok or time.monotonic() - self.last_pong > PONG_TIMEOUT:
                 await self.tunnel.close()
                 return
-            try:
-                await self.send({"type": "ping"})
-                # Renew relay readiness after live telemetry and audit storage are healthy.
-                if METRICS.forwarding_ready():
-                    await self.send({"type": "connector_ready"})
-            except Exception:
-                await self.tunnel.close()
-                return
+            # Never wait for these: a relay that is slow to read is not a dead one, and the check
+            # above has to keep running to tell the two apart.
+            self.post_once({"type": "ping"})
+            # Renew relay readiness after live telemetry and audit storage are healthy.
+            if METRICS.forwarding_ready():
+                self.post_once({"type": "connector_ready"})
 
     async def check_public(self, session):
         # A fresh request must return through THIS transport. A 200 from another
@@ -435,7 +544,10 @@ class Connector:
             heartbeat.cancel()
             public_check.cancel()
             country.cancel()
+            self.stop_sending()
             pending = [task for _, task in list(self.jobs.values())]
+            if self.writer is not None:
+                pending.append(self.writer)
             for task in pending:
                 task.cancel()
             await asyncio.gather(heartbeat, public_check, country, *pending, return_exceptions=True)

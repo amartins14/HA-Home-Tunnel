@@ -3,7 +3,8 @@
 Phases, run in order by the workflow:
   pair   --site DIR --url URL                 make a setup code, put its hash in web.config, pair and finalize
   check  --url URL --expect-version X.Y.Z      the paired key still works, a connector can attach and a public
-                                               request is forwarded through it, and the relay refuses what it should
+                                               request is forwarded through it, and the relay refuses what it should;
+                                               from relay 0.5.9 also that a browser that never reads holds up nobody
 The connector key from `pair` is kept in a private state file between phases, never printed.
 """
 import argparse
@@ -28,6 +29,8 @@ import service  # noqa: E402  (the app's own pairing code)
 STATE_DIR = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "home-tunnel-iis-check"
 STATE_FILE = STATE_DIR / "state.json"
 BODY = b"hello from the stand-in Home Assistant"
+BROWSER_QUEUES = (0, 5, 9)  # first relay version with a send queue per browser; older ones stall behind a slow one
+SLOW_LIMIT = 3  # seconds for one probe beside a slow browser: far below the 10 s an older relay stalls, with room for a busy runner
 
 
 def fail(message):
@@ -88,15 +91,25 @@ async def pair(site, url):
     STATE_FILE.write_text(json.dumps({"token": token, "origin": origin}), encoding="utf-8")
 
 
-async def stand_in_connector(url, token, ready):
-    """Attach to _connect.ashx like the real connector and answer forwarded requests with BODY."""
+class Link:
+    """What the stand-in connector has seen, and its WebSocket to the relay."""
+    def __init__(self):
+        self.ws = None
+        self.ready, self.pong = asyncio.Event(), asyncio.Event()
+        self.opened, self.closed = asyncio.Queue(), []
+
+
+async def stand_in_connector(url, token, link):
+    """Attach to _connect.ashx like the real connector, answer forwarded requests with BODY and accept browser sockets."""
     async with aiohttp.ClientSession() as session:
         async with session.ws_connect(service.public_urls(url)[1], headers={"Authorization": f"Bearer {token}"}) as ws:
+            link.ws = ws
+
             async def keepalive():
                 while True:
                     await ws.send_json({"type": "ping"})
                     await ws.send_json({"type": "connector_ready"})
-                    ready.set()
+                    link.ready.set()
                     await asyncio.sleep(5)
             beat = asyncio.create_task(keepalive())
             try:
@@ -108,8 +121,79 @@ async def stand_in_connector(url, token, ready):
                         await ws.send_json({"type": "http_response", "id": message["id"], "status": 200,
                                             "headers": {"Content-Type": "text/plain"},
                                             "body": base64.b64encode(BODY).decode()})
+                    elif message.get("type") == "ws_open":
+                        await ws.send_json({"type": "ws_ready", "id": message["id"]})
+                        link.opened.put_nowait(message["id"])
+                    elif message.get("type") == "ws_close":
+                        link.closed.append(message["id"])
+                    elif message.get("type") == "pong":
+                        link.pong.set()
             finally:
                 beat.cancel()
+
+
+async def slow_browser(session, url, origin, link):
+    """One browser never reads. Pings, HTTP requests and a second browser keep working, and only the slow one is closed."""
+    async def browser():
+        ws = await session.ws_connect(f"{url}/api/websocket", origin=origin, max_msg_size=0)
+        return ws, await asyncio.wait_for(link.opened.get(), 15)
+
+    async def ws_data(browser_id, data):
+        await link.ws.send_json({"type": "ws_data", "id": browser_id, "kind": "binary", "data": base64.b64encode(data).decode()})
+
+    async def ping():
+        link.pong.clear()
+        await link.ws.send_json({"type": "ping"})
+        await link.pong.wait()
+
+    async def http():
+        async with session.get(f"{url}/iis-check") as response:
+            if response.status != 200 or await response.read() != BODY:
+                fail(f"a request beside a slow browser returned HTTP {response.status}")
+
+    async def second_browser():
+        data = secrets.token_bytes(32)
+        await ws_data(fast_id, data)
+        frame = await fast.receive()
+        if frame.type != aiohttp.WSMsgType.BINARY or frame.data != data:
+            fail("the second browser did not get its own message")
+
+    slow, slow_id = await browser()
+    fast, fast_id = await browser()
+    try:
+        # Below the relay's 16 MiB limit per browser, so it is the send timeout (10 s) that ends this one.
+        async def flood():
+            for _ in range(12):
+                await ws_data(slow_id, bytes(1024 * 1024))
+        try:
+            await asyncio.wait_for(flood(), 2 * SLOW_LIMIT)
+        except asyncio.TimeoutError:
+            fail("the relay stopped reading the connector because of a browser that never reads")
+        started, worst, rounds = time.monotonic(), 0, 0
+        while slow_id not in link.closed:
+            if time.monotonic() - started > 30:
+                fail("the relay did not close the browser that never reads")
+            for name, probe in (("a ping", ping), ("an HTTP request", http), ("the second browser", second_browser)):
+                before = time.monotonic()
+                try:
+                    await asyncio.wait_for(probe(), SLOW_LIMIT)
+                except asyncio.TimeoutError:
+                    fail(f"{name} was held up by a browser that never reads")
+                worst = max(worst, time.monotonic() - before)
+            rounds += 1
+            await asyncio.sleep(0.25)
+        if rounds < 10:
+            fail("the slow browser was closed before it could hold anything up")
+        await http()
+        await second_browser()
+        await asyncio.sleep(1)
+        if link.closed != [slow_id]:
+            fail(f"expected one ws_close, for the slow browser only; got {len(link.closed)}")
+        ok(f"a browser that never reads was closed alone after {time.monotonic() - started:.0f} s; "
+           f"everything else kept working (slowest answer {worst * 1000:.0f} ms)")
+    finally:
+        await fast.close()
+        slow._response.close()  # drop the connection: a normal close would first read everything that is waiting
 
 
 async def check(url, expected):
@@ -128,10 +212,10 @@ async def check(url, expected):
             fail(f"relay reports version {body.get('version')}, expected {expected}")
         ok(f"pairing is intact and the relay reports {expected}")
 
-        ready = asyncio.Event()
-        connector = asyncio.create_task(stand_in_connector(url, token, ready))
+        link = Link()
+        connector = asyncio.create_task(stand_in_connector(url, token, link))
         try:
-            await asyncio.wait_for(ready.wait(), 30)
+            await asyncio.wait_for(link.ready.wait(), 30)
             await asyncio.sleep(2)
             status, _ = await service.relay_request({"public_url": url}, "enable", token=token)
             if status != 200:
@@ -141,6 +225,8 @@ async def check(url, expected):
                 if response.status != 200 or data != BODY:
                     fail(f"public request through the relay returned HTTP {response.status}")
             ok("a public request reached the connector and its answer came back")
+            if tuple(int(part) for part in re.findall(r"\d+", expected)[:3]) >= BROWSER_QUEUES:
+                await slow_browser(session, url, state["origin"], link)
             status, _ = await service.relay_request({"public_url": url}, "disable", token=token)
             if status != 200:
                 fail(f"disable forwarding returned HTTP {status}")

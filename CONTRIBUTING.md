@@ -83,7 +83,8 @@ the development manifest to a stable version before then.
 The **IIS relay check** workflow (`.github/workflows/iis-check.yml`) covers the
 clean-host part on a fresh Windows runner: it installs IIS with WebSockets, ASP.NET 4.8
 and URL Rewrite, deploys the relay to a new HTTPS site, pairs with it using the app's own
-pairing code, forwards a request through a stand-in connector, then rolls back to the
+pairing code, forwards a request through a stand-in connector, checks that a browser which
+never reads is closed alone while everything else keeps working, then rolls back to the
 previous relay (keeping `web.config` and `App_Data`) and forward again, checking that
 pairing survives each step. It runs on pull requests that touch the relay and can be
 started by hand with another rollback tag. It does not replace checking the production
