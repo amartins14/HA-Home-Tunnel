@@ -17,6 +17,8 @@ from aiohttp import web
 from metrics import Metrics, application
 from audit import AuditLog
 import countryguard
+import relaydns
+from relayfailure import failure_kind, http_failure, label, valid_kind
 from policy import LOCAL, REMOTE, ORIGIN, MAX_HTTP, MAX_RESPONSE, HTTP_CHUNK, MAX_WS, MAX_FRAME, RESPONSE_HEADERS, OPTIONS, ProtocolError, local_url, parse, payload, token_from_file
 
 TOKEN_PATH = Path(os.environ.get("HOME_TUNNEL_TOKEN_FILE", "/data/state/tunnel-token.txt"))
@@ -34,10 +36,92 @@ PUBLIC_CHECK_TIMEOUT = 15
 PUBLIC_CHECK_FAILURES = 2
 PUBLIC_CHECK_START_DELAY = 15
 HEARTBEAT_INTERVAL = 5
+RELAY_CONNECT_TIMEOUT = 5  # leaves time for the last address that worked
+RETRY_FIRST, RETRY_MAX = 2, 8
+
+class Retry:
+    """How long to wait before connecting again: 2 s, then 8 s until a session gets a relay pong.
+
+    8 s (plus up to 1 s of jitter) brings the tunnel back within about 10 s of the relay, however long
+    it was gone. The relay refuses an address after 10 connects in a minute, so there is no step in
+    between: a session needs 5 s to get its first pong, which keeps connects at least 7 s apart in any
+    mix of failures and short sessions, apart from the first retry after a start."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.delay = RETRY_FIRST
+
+    def next(self):
+        delay, self.delay = self.delay, RETRY_MAX
+        return delay
+
+
+RETRY = Retry()
+OUTAGE_RESUME = 90  # seconds; older status is from before the app was stopped, not from this outage
+
+
+class Outage:
+    """How long the tunnel has been down and why, passed to the setup service in status.json.
+
+    The service looks every 15 s or so, so the last finished outage is reported too: a short one would
+    be missed otherwise. Only an attempt that failed gives an outage a failure kind; a connection that
+    drops and is back at the first retry has none. Times are measured on the monotonic clock, so a
+    clock correction after a start can't look like a long outage."""
+    def __init__(self):
+        self.began, self.failure = time.monotonic(), None  # began is None while connected
+        self.last = None
+        self.reached = False  # whether the current attempt got a working connection
+
+    def resume(self):
+        """Carry on with the outage a restarted connector process was in."""
+        try:
+            saved = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+            now, updated = time.time(), float(saved["updated_at"])
+            if not 0 <= now - updated <= OUTAGE_RESUME:
+                return
+            since = updated
+            if saved["connection"] != "connected":
+                since = min(updated, float(saved.get("offline_since", updated)))
+                self.failure = valid_kind(saved.get("failure"))
+            self.began = time.monotonic() - (now - since)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    def down(self):
+        if self.began is None:
+            self.began, self.failure = time.monotonic(), None
+
+    def failed(self, kind):
+        self.down()
+        self.failure = kind
+
+    def up(self):
+        self.reached = True
+        if self.began is not None and self.failure:
+            self.last = {"since": self.since(), "until": time.time(), "failure": self.failure}
+        self.began = self.failure = None
+
+    def since(self):
+        return time.time() - (time.monotonic() - self.began)
+
+    def status(self):
+        if self.began is None:
+            return {"last_outage": self.last} if self.last else {}
+        return {"offline_since": self.since(), **({"failure": self.failure} if self.failure else {})}
+
+
+OUTAGE = Outage()
+
 
 def write_runtime_status(connection, forwarding_enabled=False, error=None):
+    if connection == "connected":
+        OUTAGE.up()
+    else:
+        OUTAGE.down()
     try:
-        value = {"connection": connection, "forwarding_enabled": bool(forwarding_enabled), "updated_at": time.time()}
+        value = {"connection": connection, "forwarding_enabled": bool(forwarding_enabled), "updated_at": time.time(),
+                 **OUTAGE.status()}
         if error:
             value["error"] = error
         temporary = STATUS_PATH.with_suffix(".tmp")
@@ -65,6 +149,9 @@ def verify_runtime(status):
     if not status or not all(status.values()):
         raise ProtocolError('runtime isolation check failed')
 
+VERSION_PATH = "/_pair.ashx?action=version"
+
+
 def traces(target):
     trace = aiohttp.TraceConfig()
     async def start(session, context, params):
@@ -77,6 +164,9 @@ def traces(target):
                     or value.path != "/" or value.fragment
                     or not re.fullmatch(r"amdeploy_probe=[0-9a-f]{32}", value.raw_query_string)):
                 raise ProtocolError("public check destination rejected")
+        elif target == "version":
+            if str(value) != ORIGIN + VERSION_PATH:
+                raise ProtocolError("relay destination rejected")
         elif str(value) != REMOTE:
             raise ProtocolError("relay destination rejected")
     async def redirect(session, context, params):
@@ -152,9 +242,28 @@ async def refresh_country_guard():
         await asyncio.sleep(COUNTRY_REFRESH_INTERVAL)
 
 
+async def relay_accepts_key(addresses):
+    """Whether the relay at these addresses knows this connector's key."""
+    try:
+        token = token_from_file(TOKEN_PATH)
+        async with aiohttp.ClientSession(
+            connector=relaydns.relay_connector(relaydns.Route(addresses), force_close=True, limit=1),
+            timeout=aiohttp.ClientTimeout(total=PUBLIC_CHECK_TIMEOUT, connect=5),
+            cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("version")],
+        ) as session:
+            async with session.post(ORIGIN + VERSION_PATH, json={}, headers={"Authorization": f"Bearer {token}"},
+                                    ssl=TLS, allow_redirects=False) as response:
+                body = await bounded_read(response.content, 65536)
+                answer = json.loads(body) if response.status == 200 else None
+                return isinstance(answer, dict) and "version" in answer
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
+        return False
+
+
 class Connector:
-    def __init__(self, tunnel, local):
+    def __init__(self, tunnel, local, on_answer=None):
         self.tunnel, self.local = tunnel, local
+        self.on_answer = on_answer  # called once, at the relay's first pong
         self.sockets, self.jobs = {}, {}
         self.send_lock = asyncio.Lock()
         self.http_acks = {}
@@ -163,6 +272,9 @@ class Connector:
         self.frames_in = self.frames_out = self.bytes_in = self.bytes_out = 0
         self.probe_path = None
         self.probe_seen = False
+        self.probe_returned = False  # whether the last probe came back through this tunnel
+        self.other_server = False
+        self.check_failure = None
 
     async def send(self, message):
         async with asyncio.timeout(10):
@@ -337,6 +449,10 @@ class Connector:
             self.spawn(message, self.http(message) if kind == "http" else self.websocket(message))
         elif kind == "pong":
             self.last_pong = now
+            RETRY.reset()  # the relay answered, so however this session ends, retry soon
+            if self.on_answer:
+                self.on_answer()
+                self.on_answer = None
         elif kind in {"ws_data", "ws_close"}:
             socket = self.sockets.get(message["id"])
             if socket is None:
@@ -380,42 +496,80 @@ class Connector:
         # IIS worker (or a cache) cannot validate a stranded WebSocket connection.
         self.probe_path = "/?amdeploy_probe=" + secrets.token_hex(16)
         self.probe_seen = False
+        self.check_failure = None
         try:
             async with session.get(ORIGIN + self.probe_path, ssl=TLS, allow_redirects=False,
                                    headers={"Cache-Control": "no-cache, no-store", "Accept-Encoding": "identity"}) as response:
                 await bounded_read(response.content, 65536)
-                return response.status == 200 and self.probe_seen
-        except (aiohttp.ClientError, TimeoutError, ProtocolError):
+                if response.status != 200:
+                    self.check_failure = http_failure(response.status)
+                elif not self.probe_seen:
+                    self.check_failure = "other"  # something else answered for this address
+                return self.check_failure is None
+        except aiohttp.ClientConnectorDNSError:
+            # No fresh lookup and no remembered address: the check never left the house, so it says
+            # nothing about this tunnel. Dropping it would lose a connection we could not remake.
+            self.check_failure = "lookup"
+            return None
+        except (aiohttp.ClientError, TimeoutError, ProtocolError) as error:
+            self.check_failure = failure_kind(error)
             return False
         finally:
+            self.probe_returned = self.probe_seen
             self.probe_path = None
             self.probe_seen = False
 
-    async def watch_public(self):
-        try:
-            await asyncio.sleep(PUBLIC_CHECK_START_DELAY)
+    async def check_routes(self):
+        """The public check at the looked-up address and, if another server answered there, at the last
+        address that worked. An outdated DNS answer says nothing about this tunnel, so it stays up as
+        long as the check comes back through it there. The exception is a relay that moved: when the
+        looked-up one accepts our key, visitors go there and so must the tunnel."""
+        first = healthy = None
+        for route in relaydns.routes(URL(ORIGIN).raw_host):
+            first = first or route
             # Never reuse the transport's HTTP connection or cached DNS: the
             # check must exercise the hosting instance receiving new visitors.
             async with aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(force_close=True, use_dns_cache=False, limit=1),
+                connector=relaydns.relay_connector(route, force_close=True, limit=1),
                 timeout=aiohttp.ClientTimeout(total=PUBLIC_CHECK_TIMEOUT, connect=5),
                 cookie_jar=aiohttp.DummyCookieJar(), trust_env=False,
                 trace_configs=[traces("probe")], auto_decompress=False,
             ) as session:
-                while True:
-                    if METRICS.forwarding_ready():
-                        healthy = await self.check_public(session)
+                healthy = await self.check_public(session)
+            if healthy is not False or self.probe_returned:
+                break
+        other_server = bool(healthy) and route is not first
+        if other_server and await relay_accepts_key(first.addresses):
+            self.check_failure = "other"
+            return False
+        if other_server != self.other_server:
+            self.other_server = other_server
+            if other_server:
+                LOG.warning("The relay's name leads to another server; keeping the tunnel, which still works")
+            else:
+                LOG.info("The relay's name no longer leads to another server")
+        return healthy
+
+    async def watch_public(self):
+        try:
+            await asyncio.sleep(PUBLIC_CHECK_START_DELAY)
+            while True:
+                if METRICS.forwarding_ready():
+                    healthy = await self.check_routes()
+                    if healthy is None:
+                        LOG.warning("Public tunnel check skipped (name lookup failed)")
+                    else:
                         METRICS.public_checked(healthy)
-                        if not healthy:
-                            LOG.warning("Public tunnel check failed (%s/%s)", METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
-                        if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
-                            METRICS.automatic_reconnects += 1
-                            if AUDIT is not None:
-                                AUDIT.write({"time": time.time(), "event": "public_path_reconnect"})
-                            LOG.warning("Public tunnel unavailable; reconnecting transport")
-                            await self.tunnel.close()
-                            return
-                    await asyncio.sleep(PUBLIC_CHECK_INTERVAL)
+                    if healthy is False:
+                        LOG.warning("Public tunnel check failed (%s, %s/%s)", label(self.check_failure), METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
+                    if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
+                        METRICS.automatic_reconnects += 1
+                        if AUDIT is not None:
+                            AUDIT.write({"time": time.time(), "event": "public_path_reconnect"})
+                        LOG.warning("Public tunnel unavailable; reconnecting transport")
+                        await self.tunnel.close()
+                        return
+                await asyncio.sleep(PUBLIC_CHECK_INTERVAL)
         except Exception as error:
             # An unexpected checker/audit failure must not leave a permanently
             # unverified connection running. Never log URLs or exception text.
@@ -455,18 +609,43 @@ async def connect():
     METRICS.updated = None
     METRICS.public_verified_at = None
     METRICS.public_check_failures = 0
+    failure = None
+    for number, route in enumerate(relaydns.routes(URL(REMOTE).raw_host)):
+        if number:
+            LOG.warning("No relay accepted the connector at the looked-up address (%s); trying the last one that worked",
+                        label(failure_kind(failure)) if failure else "no answer")
+        answered, failure = await session(route, token)
+        if answered:
+            break
+    if failure:
+        raise failure
+
+async def session(route, token):
+    """One tunnel session. Returns whether the relay ever answered, and the error that ended it, if any."""
+    answered = False
     timeout = aiohttp.ClientTimeout(total=45, connect=10, sock_read=30)
-    async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("local")], skip_auto_headers={"Accept-Encoding"}) as local:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30, connect=10), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
-            async with remote.ws_connect(REMOTE, headers={"Authorization": f"Bearer {token}"}, ssl=TLS, heartbeat=20, max_msg_size=MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5)) as tunnel:
-                LOG.info("Tunnel connected")
-                METRICS.connected = True
-                try:
-                    await Connector(tunnel, local).run()
-                finally:
-                    METRICS.connected = False
-                    METRICS.sessions.clear()
-                    write_runtime_status("disconnected")
+    try:
+        async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("local")], skip_auto_headers={"Accept-Encoding"}) as local:
+            async with aiohttp.ClientSession(connector=relaydns.relay_connector(route), timeout=aiohttp.ClientTimeout(total=30, connect=10, sock_connect=RELAY_CONNECT_TIMEOUT), cookie_jar=aiohttp.DummyCookieJar(), trust_env=False, trace_configs=[traces("remote")]) as remote:
+                async with remote.ws_connect(REMOTE, headers={"Authorization": f"Bearer {token}"}, ssl=TLS, heartbeat=20, max_msg_size=MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=5)) as tunnel:
+                    peer = tunnel.get_extra_info("peername")
+
+                    def on_answer():
+                        nonlocal answered
+                        answered = True
+                        if peer:
+                            relaydns.RESOLVER.remember(URL(REMOTE).raw_host, [peer[0]])
+                    LOG.info("Tunnel connected")
+                    METRICS.connected = True
+                    try:
+                        await Connector(tunnel, local, on_answer).run()
+                    finally:
+                        METRICS.connected = False
+                        METRICS.sessions.clear()
+                        write_runtime_status("disconnected")
+    except Exception as error:
+        return answered, error
+    return answered, None
 
 async def main():
     global AUDIT
@@ -483,6 +662,7 @@ async def main():
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", 8100).start()
         LOG.info("Read-only metrics endpoint ready on the app network")
+    OUTAGE.resume()
     try:
         await reconnect()
     finally:
@@ -491,15 +671,19 @@ async def main():
         AUDIT.close()
 
 async def reconnect():
-    delay = 2
+    RETRY.reset()
     while True:
+        OUTAGE.reached, failure = False, "other"
         try:
             await connect()
-            delay = 2
+            LOG.warning("Tunnel closed; reconnecting")
         except Exception as error:
-            LOG.warning("Tunnel unavailable (%s); retrying", type(error).__name__)
-        await asyncio.sleep(delay + random.uniform(0, 1))
-        delay = min(30, delay * 2)
+            failure = failure_kind(error)
+            LOG.warning("Tunnel unavailable (%s, %s); retrying", label(failure), type(error).__name__)
+        if not OUTAGE.reached:
+            OUTAGE.failed(failure)
+            write_runtime_status("disconnected")
+        await asyncio.sleep(RETRY.next() + random.uniform(0, 1))
 
 async def run_until_stopped():
     """Handle HA's Stop signal even when Python is the container's PID 1."""

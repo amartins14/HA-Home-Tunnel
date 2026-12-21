@@ -2,6 +2,18 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.11.0
+
+Home Tunnel app 0.11.0. The IIS relay (0.5.8) and the integration (0.6.0) are unchanged.
+
+- Fix: the tunnel keeps working when the relay's name leads to the wrong server. On 2026-12-21 a home router kept answering with the address of the relay's previous server for about 5 minutes at a time. The app's public check went there and failed twice, so it closed a tunnel that was working and then couldn't reconnect. The app now remembers the last address where the relay answered on a tunnel. When a fresh lookup leads to a server that doesn't accept the app, it tries the remembered address, for the tunnel, the public check and its other relay requests. If you really move the relay, the tunnel follows as soon as the new one accepts the app's key.
+- Fix: the same address is used when the lookup fails or takes longer than 3 seconds, and then for the certificate check too. The relay's HTTPS certificate is always checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
+- If a lookup fails and no address is remembered yet, the public check is skipped instead of counting towards a reconnect.
+- Fix: the tunnel comes back within about 10 seconds of the relay being available again, for example after a relay update. The wait between attempts could grow to 30 seconds, and stayed there after a working connection ended with an error. It is now at most about 9 seconds, and starts again at 2 seconds after any connection the relay answered on. This stays under the relay's limit of 10 connections a minute.
+- The app also restarts its connector process quickly again after it has run for a minute. Each restart, such as after changing the Home Assistant address, used to make the next one slower.
+- **Outages explain themselves.** When the app can't reach the relay, the Overview timeline now says why: the name lookup failed, the connection failed, the certificate wasn't accepted, or the relay's web server answered with an HTTP error such as 503. One entry appears when the outage starts and one when it ends, with how long it lasted, however many times the app retried. A drop that is fixed by the first retry isn't listed. The app log names the same reason, without addresses, host names or keys.
+- Fix: the **Tunnel offline** alert is sent after 3 minutes without the relay. Every retry used to restart those 3 minutes, so the alert might never come. It now also gives the reason.
+
 ## 0.10.0
 
 Home Tunnel app 0.10.0, with integration 0.6.0. The IIS relay is unchanged at 0.5.8.

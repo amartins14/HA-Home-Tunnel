@@ -44,7 +44,11 @@ flowchart LR
 - every minute: fetching the relay's refused WebSocket list for the Activity page;
 - monthly: downloading DB-IP's free country database, which `countrydb.py` loads into compact arrays (about 15 MB) for offline country lookups.
 
-It holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
+**Relay name lookups** (`home-assistant/connector/relaydns.py`): both processes reach the relay through one resolver. Every new connection tries a fresh lookup first. The last address where the relay answered a tunnel's ping is kept in `/data/state/relay-address.json` (mode 0600), for that host name only. It is used when the lookup fails or takes longer than 3 seconds, and as a second try when the lookup gives a different address and the server there doesn't accept the connector, the public check or a relay request. Pairing requests never get that second try. A public check that only works at the remembered address keeps the tunnel, unless the relay at the looked-up address accepts the connector key: then the relay has moved, and the connector reconnects to it. TLS validates the certificate against the relay's host name on every address, before the connector key is sent.
+
+**Outages** (`home-assistant/connector/relayfailure.py`): both processes reduce a failed relay request to one fixed word (`lookup`, `connect`, `tls`, `http_<status>` or `other`), so logs and the timeline never carry host names, addresses or exception text. The connector writes that word, when the tunnel went down and the last finished outage to `/data/state/status.json`. The setup service reads it every 15 seconds and is the only writer of the timeline and the offline alert.
+
+The setup service holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
 
 **Integration** (`custom_components/home_tunnel/`): required. Its panel is the only UI. It registers the admin-only **Home Tunnel** sidebar panel, whose WebSocket commands it proxies to the setup service's API (only an allow-listed set of calls), and polls the metrics endpoint for sensors and binary sensors.
 
