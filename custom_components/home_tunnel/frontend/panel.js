@@ -1,10 +1,9 @@
 // Home Tunnel admin panel, built with real Home Assistant elements via ha-panel-kit.
 // All data flows through the admin-only `home_tunnel/api` websocket proxy; the panel
-// never contacts the add-on directly. Ported from the add-on's ingress dashboard,
-// tab by tab — Overview is live; the others are being moved over.
+// never contacts the add-on directly. Ported from the add-on's old ingress dashboard.
 import {
   adopt, kitCss, loadHa, el, page, tabs, card, button, switchToggle, icon,
-  dropdown, numberField, textField, ask, helpLabel, toggleGroup, checkbox, iconButton, v, rgb,
+  dropdown, numberField, textField, ask, helpLabel, toggleGroup, checkbox, iconButton, chart, v, rgb,
 } from './ha-panel-kit-0.5.6/index.js';
 
 // [id, label]: the tabs sit in HA's header row (as hui-root draws dashboard view tabs).
@@ -77,6 +76,20 @@ const SUPPORT_CSS = /* css */ `
   .ht-code { display: block; margin: 8px 0; padding: 12px; border-radius: ${v('ha-border-radius-md')}; background: ${v('secondary-background-color')}; font-family: ${v('code-font-family')}; font-size: ${v('ha-font-size-s')}; overflow-wrap: anywhere; user-select: all; }
   .ht-notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid ${v('divider-color')}; }
   .ht-notice:first-child { border-top: 0; }
+  .ht-strip { display: grid; grid-template-columns: repeat(96, 1fr); gap: 1px; height: 22px; margin: 4px 0 2px; }
+  .ht-strip span { border-radius: 1px; background: ${v('disabled-color')}; opacity: .45; }
+  .ht-strip span.s2 { background: ${v('success-color')}; opacity: 1; }
+  .ht-strip span.s1 { background: ${v('warning-color')}; opacity: 1; }
+  .ht-strip span.s0 { background: ${v('error-color')}; opacity: 1; }
+  .ht-strip-legend { display: flex; justify-content: space-between; font-size: ${v('ha-font-size-s')}; color: ${v('secondary-text-color')}; }
+  .ht-tile.ht-pick { cursor: pointer; border-radius: ${v('ha-border-radius-md')}; padding: 6px 8px; margin: -6px -8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  .ht-tile.ht-pick:hover { background: ${v('secondary-background-color')}; }
+  .ht-tile.ht-pick[aria-pressed="true"] { background: ${rgb('primary', .12)}; }
+  .ht-chartbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; }
+  .ht-event { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid ${v('divider-color')}; }
+  .ht-event:first-child { border-top: 0; }
+  .ht-event .ht-dot { margin-top: 5px; }
+  .ht-when { font-size: ${v('ha-font-size-s')}; color: ${v('secondary-text-color')}; white-space: nowrap; flex: none; }
 `;
 
 const BLOCK_DURATIONS = [
@@ -177,6 +190,34 @@ function until(epoch) {
   return `for ${duration(left / 1000)} more`;
 }
 
+// Overview history: uptime runs are [firstMinute, lastMinute, state] with 2 = online,
+// 1 = connected but forwarding off, 0 = offline; minutes the app wasn't running are missing.
+const UPTIME_SLICES = 96;
+function uptimeSlices(runs, nowMinute) {
+  const start = nowMinute - UPTIME_SLICES * 15 + 1;
+  const slices = Array(UPTIME_SLICES).fill(null);
+  let online = 0, recorded = 0;
+  for (const [first, last, state] of Array.isArray(runs) ? runs : []) {
+    for (let minute = Math.max(first, start); minute <= Math.min(last, nowMinute); minute++) {
+      const i = Math.floor((minute - start) / 15);
+      slices[i] = slices[i] == null ? state : Math.min(slices[i], state); // a slice shows its worst minute
+      recorded++;
+      if (state === 2) online++;
+    }
+  }
+  return { slices, start, percent: recorded ? (online * 100) / recorded : null };
+}
+const EVENT_TONES = { offline: 'bad', blocked: 'bad', attention: 'warn', certificate: 'warn', relay_update: 'info',
+  signin: 'info', online: 'ok', unblocked: '', forwarding: '', rule: '', travel: '' };
+// Traffic charts read the per-minute history: [minute, requests, bytes, latency_sum, latency_count, denied, errors, signins].
+const TRAFFIC_SERIES = {
+  requests: { label: 'Requests', unit: '/min', value: (r) => r[1] },
+  latency: { label: 'Latency', unit: ' ms', value: (r) => (r[4] ? Math.round(r[3] / r[4]) : null) },
+  problems: { label: 'Denied and errors', unit: '/min', value: (r) => r[5] + r[6] },
+  data: { label: 'Data out', unit: ' KiB/s', value: (r) => Math.round((r[2] / 60 / 1024) * 10) / 10 },
+};
+const CHART_RANGES = [['60', '1 h'], ['360', '6 h'], ['1440', '24 h']];
+
 class HomeTunnelPanel extends HTMLElement {
   constructor() {
     super();
@@ -191,6 +232,7 @@ class HomeTunnelPanel extends HTMLElement {
       travelPick: '', travelDays: '7', targets: null, geoSaving: false,
       query: '', filter: 'all', callerShown: 25, view: 'callers', problems: false, caller: null,
       publicUrl: '', setupMessage: '',
+      timeline: null, history: null, chartMetric: null, chartMinutes: '360', eventsShown: 5,
     };
     if (!TABS.some(([id]) => id === this._state.tab)) this._state.tab = 'overview';
   }
@@ -222,23 +264,29 @@ class HomeTunnelPanel extends HTMLElement {
   }
   _stopPolling() { if (this._timer) { clearInterval(this._timer); this._timer = null; } }
 
-  async _api(method, path, body) {
+  async _api(method, path, body, query) {
     const message = { type: 'home_tunnel/api', method, path };
     if (body !== undefined) message.body = body;
+    if (query !== undefined) message.query = query;
     const result = await this._hass.connection.sendMessagePromise(message);
     return result.data;
   }
 
   async _refresh() {
     try {
-      const [status, telemetry, blocks] = await Promise.all([
+      const overview = this._state.tab === 'overview';
+      const [status, telemetry, blocks, timeline, history] = await Promise.all([
         this._api('GET', 'status'),
         this._api('GET', 'telemetry').catch(() => null),
         this._api('GET', 'blocks').catch(() => null),
+        overview ? this._api('GET', 'timeline').catch(() => null) : null,
+        overview && this._state.chartMetric ? this._loadHistory() : null,
       ]);
       this._state.status = status;
       this._state.telemetry = telemetry;
       this._state.blocks = blocks;
+      if (timeline) this._state.timeline = timeline;
+      if (history) this._state.history = history;
       this._state.error = null;
     } catch (err) {
       this._state.error = (err && err.message) || 'Could not reach Home Tunnel';
@@ -250,6 +298,23 @@ class HomeTunnelPanel extends HTMLElement {
     this._state.tab = id;
     history.replaceState(null, '', `#${id}`);
     this._state.message = null;
+    this._render();
+    if (id === 'overview') this._refresh();
+  }
+
+  _loadHistory() {
+    return this._api('GET', 'history', undefined, { minutes: Number(this._state.chartMinutes) }).catch(() => null);
+  }
+
+  async _pickChart(metric) {
+    this._state.chartMetric = this._state.chartMetric === metric ? null : metric;
+    this._render();
+    if (this._state.chartMetric) { this._state.history = await this._loadHistory(); this._render(); }
+  }
+
+  async _pickRange(minutes) {
+    this._state.chartMinutes = minutes;
+    this._state.history = await this._loadHistory();
     this._render();
   }
 
@@ -347,7 +412,26 @@ class HomeTunnelPanel extends HTMLElement {
     const kv = (label, value, tone) => (value != null ? el('div', {}, el('div', { class: 'ht-sub', style: 'margin:0' }, label),
       el('div', { class: `ht-title ${tone || ''}` }, value)) : null);
 
+    const timeline = this._state.timeline;
+    const strip = timeline ? uptimeSlices(timeline.uptime, timeline.minute) : null;
+    const stripRow = strip ? el('div', {},
+      el('div', { class: 'ht-strip', role: 'img', 'aria-label': strip.percent == null ? 'No uptime recorded yet' : `${fmt(strip.percent, 1)}% online over 24 hours` },
+        ...strip.slices.map((state, i) => el('span', { class: state == null ? '' : `s${state}`,
+          title: `${new Date((strip.start + i * 15) * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${
+            state === 2 ? 'online' : state === 1 ? 'forwarding off' : state === 0 ? 'connector offline' : 'app not running'}` }))),
+      el('div', { class: 'ht-strip-legend' }, el('span', {}, '24 h ago'),
+        el('span', {}, strip.percent == null ? '' : `${fmt(strip.percent, 1)}% online`), el('span', {}, 'now'))) : null;
+    const blockRows = [...(this._state.blocks?.blocks || [])].sort((a, b) => num(b.created) - num(a.created));
+    const latest = blockRows[0];
+    const latestRow = latest ? el('div', { class: 'ht-row ht-clickable', role: 'button', tabindex: '0',
+      onClick: () => this._setTab('security'), onKeydown: (e) => { if (e.key === 'Enter') this._setTab('security'); } },
+      el('div', { class: 'ht-grow' },
+        el('div', { class: 'ht-title' }, `Latest block · ${blockRows.length} in total`),
+        el('div', { class: 'ht-sub' }, `${latest.cidr} · ${latest.source === 'auto' ? (latest.reason || 'Automatic') : 'Blocked by you'} · ${ago(new Date(num(latest.created) * 1000).toISOString())}`)),
+      el('span', { class: 'ht-caret' }, '›')) : null;
+
     const statusCard = card({ title: tunnel.title },
+      stripRow,
       this._toggleRow(helpLabel('Forwarding', 'Lets the relay’s public URL reach Home Assistant. With it off, the relay still answers but nothing reaches Home Assistant.'),
         forwardingSub, !!s.forwarding_enabled,
         (on) => this._act(() => this._api('POST', on ? 'enable' : 'disable'), on ? 'Forwarding on.' : 'Forwarding off.'),
@@ -359,6 +443,7 @@ class HomeTunnelPanel extends HTMLElement {
           el('a', { class: 'ht-link', href: s.relay_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open')) : null),
       el('div', { class: 'ht-row' },
         el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, 'Versions'), el('div', { class: 'ht-sub' }, `Relay ${s.relay_version || '—'} · app ${s.home_tunnel_version || '—'}`))),
+      latestRow,
       m ? this._more('details', el('div', { class: 'ht-title' }, 'Connection details'),
         el('div', { class: 'ht-kv' },
           kv('Connector', s.connected ? 'Connected' : (s.error || 'Reconnecting…'), s.connected ? '' : 'bad'),
@@ -394,18 +479,60 @@ class HomeTunnelPanel extends HTMLElement {
     if (m) {
       cards.push(card({ title: 'Traffic' },
         el('div', { class: 'ht-tiles' },
-          this._tile('Requests', `${fmt(m.requests_per_minute, 1)}/min`),
-          this._tile('Latency', `${fmt(m.recent_latency_ms)} ms`),
-          this._tile('Denied and errors', `${fmt((m.denied_5m || 0) + (m.failures_5m || 0))}/5 min`),
-          this._tile('Data out', `${fmt(m.http_kib_per_second, 1)} KiB/s`))));
+          this._tile('Requests', `${fmt(m.requests_per_minute, 1)}/min`, 'requests'),
+          this._tile('Latency', `${fmt(m.recent_latency_ms)} ms`, 'latency'),
+          this._tile('Denied and errors', `${fmt((m.denied_5m || 0) + (m.failures_5m || 0))}/5 min`, 'problems'),
+          this._tile('Data out', `${fmt(m.http_kib_per_second, 1)} KiB/s`, 'data')),
+        this._trafficChart()));
     }
+    if (timeline) cards.push(this._timelineCard(timeline.events || []));
     return [el('div', { class: 'ht-cols2' }, ...cards)];
   }
 
-  _tile(label, value) {
-    return el('div', { class: 'ht-tile' },
-      el('div', { class: 'ht-sub' }, label),
-      el('b', {}, value));
+  _trafficChart() {
+    const metric = this._state.chartMetric;
+    if (!metric) return el('div', { class: 'ht-foot' }, 'Select a number to chart it.');
+    const series = TRAFFIC_SERIES[metric];
+    const rows = this._state.history?.minutes || [];
+    const points = rows.map((r) => [r[0] * 60000, series.value(r)]).filter(([, value]) => value != null);
+    return el('div', {},
+      el('div', { class: 'ht-chartbar' },
+        el('div', { class: 'ht-grow ht-title' }, series.label),
+        toggleGroup({ options: CHART_RANGES.map(([value, label]) => ({ value, label })), value: this._state.chartMinutes,
+          label: 'Chart range', onChange: (value) => this._pickRange(value) }),
+        button('CSV', { appearance: 'plain', disabled: !rows.length, onClick: () => this._exportTraffic() })),
+      this._state.history == null ? el('div', { class: 'ht-muted' }, 'Loading…')
+        : !points.length ? el('div', { class: 'ht-muted' }, 'No traffic recorded in this range yet.')
+        : chart({ height: '220px', data: [{ type: 'line', name: series.label, showSymbol: false, data: points }],
+          options: { grid: { top: 10, bottom: 24, left: 40, right: 10 }, xAxis: { type: 'time' }, yAxis: { type: 'value', min: 0 }, legend: { show: false },
+            tooltip: { trigger: 'axis', valueFormatter: (value) => `${fmt(value, 1)}${series.unit}` } } }));
+  }
+
+  _exportTraffic() {
+    const rows = this._state.history?.minutes || [];
+    downloadCsv('traffic', ['minute', 'requests', 'bytes', 'latency_ms', 'denied', 'errors', 'signins'],
+      rows.map((r) => [new Date(r[0] * 60000).toISOString(), r[1], r[2], r[4] ? Math.round(r[3] / r[4]) : '', r[5], r[6], r[7]]));
+  }
+
+  _timelineCard(events) {
+    const shown = events.slice(0, this._state.eventsShown);
+    return card({ title: 'Timeline' },
+      events.length ? shown.map((event) => el('div', { class: 'ht-event' },
+        el('span', { class: `ht-dot ${EVENT_TONES[event.kind] === 'info' ? '' : EVENT_TONES[event.kind] || ''}`,
+          style: EVENT_TONES[event.kind] === 'info' ? `background:${v('primary-color')}` : null }),
+        el('div', { class: 'ht-grow' }, el('div', { class: 'ht-title' }, event.title),
+          event.detail ? el('div', { class: 'ht-sub' }, event.detail) : null),
+        el('span', { class: 'ht-when', title: exact(new Date(event.at * 1000).toISOString()) }, ago(new Date(event.at * 1000).toISOString()))))
+        : el('div', { class: 'ht-muted' }, 'Nothing has happened yet. Sign-ins, blocks and outages show up here.'),
+      events.length > shown.length ? el('div', { class: 'ht-foot' },
+        button(`Show all ${events.length}`, { appearance: 'plain', onClick: () => { this._state.eventsShown = events.length; this._render(); } })) : null);
+  }
+
+  _tile(label, value, metric) {
+    if (!metric) return el('div', { class: 'ht-tile' }, el('div', { class: 'ht-sub' }, label), el('b', {}, value));
+    return el('button', { class: 'ht-tile ht-pick', type: 'button', 'aria-pressed': String(this._state.chartMetric === metric),
+      onClick: () => this._pickChart(metric) },
+      el('div', { class: 'ht-sub' }, label), el('b', {}, value));
   }
 
   _ask(text, opts = {}) {

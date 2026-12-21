@@ -2,7 +2,15 @@
 
 Home Tunnel lets you reach this Home Assistant from anywhere through a relay you host on an IIS web server. This app opens an outgoing, encrypted connection to the relay; the relay sends visitors' requests down it, and the app forwards them to Home Assistant only. Nothing on your router needs to be opened, and Home Assistant's own sign-in, MFA and user permissions apply to every request.
 
-Open the dashboard from **Home Tunnel** in the sidebar, or **Settings → Apps → Home Tunnel → Open web UI**. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**. On a wide screen the Overview, Security and Settings tabs lay their cards out in two columns; a phone keeps a single column. Each page shows only the essentials — a small **?** next to a setting reveals the longer explanation (hover on a computer, tap on a phone).
+The dashboard comes with the **Home Tunnel integration**; this app has no web page of its own (see [Install the dashboard](#install-the-dashboard)). Once the integration is set up, open **Home Tunnel** in the sidebar. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**. On a wide screen the Overview, Security and Settings tabs lay their cards out in two columns; a phone keeps a single column. Each page shows only the essentials — a small **?** next to a setting reveals the longer explanation (hover on a computer, tap on a phone).
+
+## Install the dashboard
+
+1. On this app's **Configuration** tab, set `metrics_token` to 64 lowercase hexadecimal characters, for example the output of `openssl rand -hex 32`. Save and start (or restart) the app. Treat the token like a password.
+2. In HACS, add `https://github.com/amartins14/HA-Home-Tunnel` as a custom repository with the category *Integration*, install **Home Tunnel**, and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Home Tunnel**. Enter this app's hostname (on the **Info** tab), port `8100`, and the same token.
+
+**Home Tunnel** then appears in the sidebar for administrators. If you change the token later, update the integration with **Reconfigure** on its entry.
 
 ## First-time setup
 
@@ -103,7 +111,7 @@ Set these on the app's **Configuration** tab. Most installs never need to.
 | Option | Default | What it does |
 | --- | --- | --- |
 | `homeassistant_url` | `http://homeassistant:8123` | The only Home Assistant address the connector may reach. Origin only: no path or credentials. Changing it restarts the connector. |
-| `metrics_token` | empty | A 64-character hex key for the optional Home Tunnel integration. Leave empty unless you use the integration; the dashboard makes its own private key. |
+| `metrics_token` | empty | **Required for the dashboard.** A 64-character lowercase hex key that the Home Tunnel integration presents to reach this app. If it is empty the app makes a private key that nothing else knows, and the dashboard can't connect. |
 | `forward_client_ip` | `false` | Tell Home Assistant each visitor's real address (see below). Turn on only after Home Assistant trusts this add-on network as a proxy (see below). |
 | `geolocation_lookup` | `false` | The starting value of *Show city names* (ipapi.co lookups). Countries don't depend on it. Changing this option later overrides the dashboard setting. |
 | `websocket_limit_mb` | `8` | Largest single WebSocket message the tunnel passes (1–8 MB). Big frontend replies, such as the add-on store catalogue, need headroom here; lower it only to cap memory use. |
@@ -153,9 +161,9 @@ Check: sign in from outside your network; the new session's address should be yo
 never from a header, so it can't be faked by a visitor. Trusting the whole add-on network also
 trusts the other add-ons on it to claim an address, so run only add-ons you trust.
 
-## Optional integration
+## Sensors
 
-The **Home Tunnel** integration in the same GitHub repository adds sensors for status, traffic, latency, reconnects and the security review. Install it through HACS as a custom repository, set `metrics_token` here, then add the integration with this app's hostname, port `8100` and the token. The dashboard works without it.
+The integration that provides the dashboard also adds sensors for status, traffic, latency, reconnects and the security review, for use in automations and cards.
 
 ## What is stored
 
@@ -186,4 +194,4 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 - The relay runs on IIS with ASP.NET Framework 4.8 only.
 - The relay host sees traffic after TLS ends there; run it somewhere you trust.
 - Caller addresses are what IIS sees. A proxy in front of IIS makes every caller look like the proxy.
-- Port 8100 is a private metrics port on the app network. Never publish it.
+- Ports 8099 (management API) and 8100 (metrics) are private to the app network. Never publish them.

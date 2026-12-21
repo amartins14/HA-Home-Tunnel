@@ -2,6 +2,15 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.0
+
+Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5.6, so there is nothing to update on the relay host.
+
+- **Install both parts.** The app runs the tunnel; the **Home Tunnel integration** (from this repository, through HACS) is the dashboard. Set `metrics_token` in the app's Configuration tab and use the same token when you add the integration. The README and the app's Documentation tab walk through it.
+- **Security: the app's management API now accepts only the token.** Port 8099 used to also trust requests from the Supervisor's address; it now refuses anything without the `metrics_token`, and the leftover setup page from before 0.7.20 is removed. If your dashboard stops loading after updating, check that the integration has the same token as the app (use **Reconfigure** on the integration).
+- Integration 0.4.0: the dashboard's **Overview** gets back what the old add-on page had: the 24-hour uptime strip, the latest block (select it to open **Security**), traffic charts over 1, 6 or 24 hours with a CSV export (select a number to chart it), and the timeline of sign-ins, blocks and outages.
+- Integration 0.4.0, fix: the setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
+
 ## 0.7.24
 
 - "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.

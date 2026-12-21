@@ -44,6 +44,14 @@ keys, metrics tokens, cookies, signed URLs, or unredacted logs in a change.
 
 ## Release scope
 
+The app, the integration and the relay keep their own version numbers. When one changes,
+bump it everywhere it is written: the app in `home-assistant/config.yaml` and
+`home-assistant/connector/metrics.py`, the integration in
+`custom_components/home_tunnel/manifest.json` and `custom_components/home_tunnel/const.py`,
+and the relay in `relay/App_Code/HaTunnel.cs` and `release-manifest.json`
+(`latest_relay_version`). Every app release goes into `compatible_home_tunnel_versions`
+and gets a section in both changelogs. `tests/test_versions.py` fails if any of these disagree.
+
 Keep `home-assistant/CHANGELOG.md` current alongside the repository changelog.
 Supervisor reads the file inside the app folder when it shows update notes; a
 root-only changelog is not displayed in the app update dialog.
@@ -63,6 +71,15 @@ verification workflow succeeds. They include a relay ZIP and changelog notes and
 are explicitly marked as unsuitable for production. Stable releases remain a
 separate, deliberate step after all stable-release checks above pass; do not move
 the development manifest to a stable version before then.
+
+The **IIS relay check** workflow (`.github/workflows/iis-check.yml`) covers the
+clean-host part on a fresh Windows runner: it installs IIS with WebSockets, ASP.NET 4.8
+and URL Rewrite, deploys the relay to a new HTTPS site, pairs with it using the app's own
+pairing code, forwards a request through a stand-in connector, then rolls back to the
+previous relay (keeping `web.config` and `App_Data`) and forward again, checking that
+pairing survives each step. It runs on pull requests that touch the relay and can be
+started by hand with another rollback tag. It does not replace checking the production
+host after you deploy there.
 
 Pushing a stable `v*` tag runs the same verification and creates a **draft** GitHub
 Release with the relay ZIP and matching changelog section. Keep that release in

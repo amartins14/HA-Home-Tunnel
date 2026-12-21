@@ -14,7 +14,7 @@ Reach your Home Assistant from anywhere through a relay you host. No open ports 
 - **App web UIs through the tunnel**: Zigbee2MQTT, Node-RED, ESPHome and others.
 - **Notifications through Home Assistant** when the tunnel goes down, someone new signs in, or the relay needs attention.
 
-The dashboard lives in the sidebar and follows your Home Assistant theme.
+The dashboard comes with the **Home Tunnel integration** (installed through HACS from the same repository). It lives in the sidebar and follows your Home Assistant theme. This app has no web page of its own, so install the integration too.
 
 ## Before you install
 
@@ -24,7 +24,7 @@ You also need a relay: a Windows IIS site with ASP.NET Framework 4.8, WebSockets
 
 - **Home Assistant API:** used only to list notify services and send notifications. The connector, which handles the public traffic, never receives this access and refuses to start if it finds it.
 - **Country data:** a free database downloaded from db-ip.com once a month; addresses are looked up inside the app. City names are optional and use ipapi.co.
-- **Ingress:** the dashboard opens inside Home Assistant for administrators only.
+- **No ingress:** the app adds no web page. Its management API on the internal app network accepts only the `metrics_token` you set, which the integration's admin-only dashboard uses.
 - No host network, Docker socket, privileged mode or Home Assistant configuration folder.
 
 Open the **Documentation** tab for setup and a tour of every screen.
