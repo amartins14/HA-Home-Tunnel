@@ -56,18 +56,19 @@ def find_openssl():
     return found
 
 
-def make_certificate(directory, name):
+def make_certificate(directory, name, days=2, issuer="Home Tunnel test", stem=None):
     """A throwaway self-signed certificate; no key is ever kept in the repository."""
     openssl = find_openssl()
     if not openssl:
         if os.environ.get("CI"):
             raise AssertionError("openssl is required to test certificate validation")
         raise unittest.SkipTest("openssl is not installed")
-    config, cert, key = (Path(directory) / f"{name}.{suffix}" for suffix in ("cnf", "crt", "key"))
-    config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=Home Tunnel test\n[ext]\n"
+    config, cert, key = (Path(directory) / f"{stem or name}.{suffix}" for suffix in ("cnf", "crt", "key"))
+    config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN="
+                      f"{issuer}\n[ext]\n"
                       f"subjectAltName=DNS:{name}\nbasicConstraints=critical,CA:TRUE\n"
                       "keyUsage=critical,digitalSignature,keyCertSign\nsubjectKeyIdentifier=hash\n")
-    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", str(config),
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(days), "-config", str(config),
                     "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True, timeout=60)
     return cert, key
 
@@ -508,6 +509,130 @@ class WrongAddressTests(RelayTestCase):
         await self.lookups_go_to(OldServer())
         self.assertEqual((await service.relay_request(self.connection, "challenge", authenticate=False))[0], 404)
         self.assertEqual(self.relay.keys, [])
+
+
+class CertificateCheckTests(RelayTestCase):
+    """The setup service's certificate check describes the server the tunnel is on."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        directory = cls.certificates.name
+        cls.current = make_certificate(directory, HOST, 400, "Current issuer", "current")
+        cls.expiring = make_certificate(directory, HOST, 2, "Expiring issuer", "expiring")
+        cls.moved = make_certificate(directory, HOST, 200, "Moved issuer", "moved")
+        cls.bundle = Path(directory) / "bundle.crt"
+        cls.bundle.write_bytes(b"".join(pair[0].read_bytes() for pair in (cls.current, cls.expiring, cls.moved)))
+
+    async def start_relay(self, certificate=None):
+        await super().start_relay(certificate or self.current, (self.bundle,))
+        paired = self.state / "connection.json"
+        paired.write_text(json.dumps(self.connection))
+        self.health = self.state / "relay-health.json"
+        real_sleep = asyncio.sleep
+        self.use(patch.dict(os.environ, {"SSL_CERT_FILE": self.trusted}),
+                 patch.multiple(service, CONNECTION=paired, RELAY_HEALTH=self.health, ALERTS=self.state / "alerts.json",
+                                STATUS=self.state / "status.json", RELAY_VERSION=self.state / "relay-version.json",
+                                RELAY_RELEASE=self.state / "relay-release.json", EVENTS=self.state / "events.json",
+                                CERT_POLL_INTERVAL=0.02),
+                 patch.object(service.asyncio, "sleep", lambda delay, *args: real_sleep(0 if delay == 20 else delay, *args)))
+
+    async def checker(self):
+        task = asyncio.create_task(service.certificate_checker())
+
+        async def stop():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.addAsyncCleanup(stop)
+
+    async def facts(self, issuer=None, error=None):
+        """The saved result, once it is about this issuer or this error."""
+        def read():
+            return json.loads(self.health.read_text()) if self.health.exists() else {}
+
+        def matches():
+            facts = read()
+            return bool(facts) and facts["certificate_error"] == error and facts.get("certificate_issuer") == issuer
+        try:
+            await until(matches, 5)
+        except TimeoutError:
+            self.fail(f"expected issuer {issuer!r} and error {error!r}, got {read()}")
+        return read()
+
+    async def certificate_alerts(self):
+        sent = []
+
+        async def notify(event, title, message, *args, **kwargs):
+            sent.append(event)
+        with patch.object(service, "notify", notify):
+            await service.evaluate_alerts(None)
+        return [event for event in sent if event == "certificate"]
+
+    async def test_an_outdated_lookup_does_not_report_the_previous_server(self):
+        await self.start_relay()
+        await self.verified_tunnel()
+        previous = OldServer()
+        await self.lookups_go_to(previous, self.expiring)
+        await self.checker()
+        facts = await self.facts("Current issuer")
+        self.assertGreater(facts["certificate_days_left"], 390)
+        self.assertEqual(await self.certificate_alerts(), [])
+
+    async def test_an_outdated_lookup_to_an_untrusted_server_is_not_reported(self):
+        await self.start_relay()
+        await self.verified_tunnel()
+        await self.lookups_go_to(OldServer(), self.other)
+        await self.checker()
+        await self.facts("Current issuer")
+
+    async def test_the_tunnels_relay_is_still_reported_when_expiring(self):
+        await self.start_relay(self.expiring)
+        await self.verified_tunnel()
+        await self.lookups_go_to(OldServer(), self.current)
+        await self.checker()
+        facts = await self.facts("Expiring issuer")
+        self.assertLess(facts["certificate_days_left"], 14)
+        self.assertEqual(await self.certificate_alerts(), ["certificate"])
+
+    async def test_the_tunnels_relay_is_still_reported_when_untrusted(self):
+        await self.start_relay(self.other)  # issued for another name; an open tunnel outlives such a change
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        connector.write_runtime_status("connected")
+        await self.lookups_go_to(OldServer(), self.current)
+        await self.checker()
+        await self.facts(error="not_trusted")
+
+    async def test_a_moved_relay_is_checked_once_the_tunnel_is_there(self):
+        await self.start_relay()
+        tunnel = await self.verified_tunnel()
+        await self.checker()
+        await self.facts("Current issuer")
+        await self.lookups_go_to(Relay(), self.moved)
+        await asyncio.wait_for(tunnel, 10)
+        await self.verified_tunnel()
+        await self.facts("Moved issuer")
+
+    async def test_without_a_tunnel_yet_the_looked_up_address_is_checked(self):
+        await self.start_relay(self.expiring)
+        await self.checker()
+        await self.facts("Expiring issuer")
+        self.assertEqual(await self.certificate_alerts(), ["certificate"])
+
+    async def test_an_old_address_does_not_hide_a_problem_while_the_tunnel_is_down(self):
+        await self.start_relay()
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        connector.write_runtime_status("disconnected")
+        await self.lookups_go_to(OldServer(), self.other)  # here: a new server with the wrong certificate
+        await self.checker()
+        await self.facts(error="not_trusted")
+
+    async def test_the_check_runs_again_when_the_tunnel_connects_elsewhere(self):
+        await self.start_relay()
+        relaydns.RESOLVER.remember(HOST, ["127.0.0.1"])
+        await self.lookups_go_to(OldServer(), self.expiring)
+        await self.checker()  # before the tunnel is up, so only the lookup says where the relay is
+        await self.facts("Expiring issuer")
+        await self.verified_tunnel()
+        await self.facts("Current issuer")
 
 
 class RememberedAddressTests(unittest.TestCase):

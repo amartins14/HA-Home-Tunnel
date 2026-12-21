@@ -57,6 +57,7 @@ BLOCK_LIMIT = 256
 BLOCK_PUSH_INTERVAL = 300
 WATCH_INTERVAL = 15
 CERT_CHECK_INTERVAL = 6 * 60 * 60
+CERT_POLL_INTERVAL = 30  # how soon a pairing or a newly proven relay address gets its check
 OFFLINE_ALERT_AFTER = 180
 NOTIFY_TARGET_PATTERN = re.compile(r"\A(persistent_notification|notify\.[a-z0-9_]{1,64})\Z")
 NOTIFY_EVENTS = ("offline", "signin", "attention", "blocked", "relay_update", "certificate")
@@ -1770,23 +1771,44 @@ def certificate_facts(host, port, addresses, timeout=8):
             "certificate_issuer": str(issuer.get("organizationName") or issuer.get("commonName") or "")[:120]}
 
 
+def proven_addresses(host):
+    """Where the tunnel's relay is: the address it last answered on, while the tunnel is connected.
+    Empty otherwise: a relay that can't be reached may have moved since."""
+    live = read_json(STATUS) or {}
+    connected = live.get("connection") == "connected" and time.time() - live.get("updated_at", 0) < 20
+    return relaydns.RESOLVER.known(host) if connected else []
+
+
 async def certificate_checker():
     await asyncio.sleep(20)
+    checked = used = None  # the relay last checked, and the addresses used for it
+    due = 0
     while True:
         connection = read_json(CONNECTION)
         if connection and connection.get("public_url"):
             parsed = urlsplit(connection["public_url"])
-            try:
-                port = parsed.port or 443
-                addresses = [result["host"] for result in await relaydns.RESOLVER.resolve(parsed.hostname, port)]
-                facts = await asyncio.to_thread(certificate_facts, parsed.hostname, port, addresses)
-                facts.update({"checked_at": time.time(), "certificate_error": None})
-            except ssl.SSLCertVerificationError:
-                facts = {"checked_at": time.time(), "certificate_error": "not_trusted"}
-            except (OSError, ValueError, KeyError):
-                facts = {"checked_at": time.time(), "certificate_error": "unreachable"}
-            save_json(RELAY_HEALTH, facts)
-        await asyncio.sleep(CERT_CHECK_INTERVAL if connection else 60)
+            proven = proven_addresses(parsed.hostname)
+            # Also at once when the tunnel turns out to be somewhere else than the last check looked:
+            # it was not connected yet then, or the relay has moved since.
+            if parsed.geturl() != checked or time.monotonic() >= due or proven and set(proven) != set(used or ()):
+                checked, used = parsed.geturl(), proven
+                due = time.monotonic() + CERT_CHECK_INTERVAL
+                try:
+                    port = parsed.port or 443
+                    # A lookup can give an outdated address, for example that of the relay's previous
+                    # server, so it is only asked while the tunnel has proven none.
+                    if not used:
+                        used = [result["host"] for result in await relaydns.RESOLVER.resolve(parsed.hostname, port)]
+                    facts = await asyncio.to_thread(certificate_facts, parsed.hostname, port, used)
+                    facts.update({"checked_at": time.time(), "certificate_error": None})
+                except ssl.SSLCertVerificationError:
+                    facts = {"checked_at": time.time(), "certificate_error": "not_trusted"}
+                except (OSError, ValueError, KeyError):
+                    facts = {"checked_at": time.time(), "certificate_error": "unreachable"}
+                save_json(RELAY_HEALTH, facts)
+        else:
+            checked = None
+        await asyncio.sleep(CERT_POLL_INTERVAL)
 
 
 async def history(request):

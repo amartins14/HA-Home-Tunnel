@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.11.3
+
+Home Tunnel app 0.11.3. The IIS relay (0.5.9) and the integration (0.6.1) are unchanged.
+
+- Fix: the certificate shown for the relay, and its warnings, now describe the server the tunnel is on. When Home Assistant's DNS gave an outdated address, for example that of the relay's previous host, the check could report that server's expiry date or a "not trusted" warning for up to 6 hours. While the tunnel is connected, the app now checks the address where the relay answered. It checks again within about 30 seconds if the tunnel then connects at a different address. While there is no tunnel, it checks the address the name lookup gives.
+
 ## 0.11.2
 
 Home Tunnel app 0.11.2, with integration 0.6.1. The IIS relay is unchanged at 0.5.9. Update the integration in HACS and restart Home Assistant to get this fix; the app itself behaves as before.

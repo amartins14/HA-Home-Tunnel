@@ -87,7 +87,7 @@ Don't use Home Assistant's own `ip_ban_enabled` for this: behind the tunnel ever
 
 ### Relay
 
-The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by hand, following the update guide (it keeps your `web.config`).
+The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours, on the server the tunnel is connected to), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by hand, following the update guide (it keeps your `web.config`).
 
 ### Notifications
 
@@ -184,7 +184,7 @@ Only one Home Tunnel integration entry can be added. **Reconfigure** on that ent
 Everything stays in the app's private data:
 
 - The connector key, pairing state and settings.
-- The relay's last known address, used when its name can't be looked up or leads to another server. Unpairing removes it.
+- The relay's last known address, used when its name can't be looked up or leads to another server, and for the certificate check while the tunnel is connected. Unpairing removes it.
 - Caller addresses for 30 days (up to 2,048), with request counts, sign-in times and up to four device labels each.
 - Per-minute traffic for 24 hours.
 - The block list, which is also sent to the relay.
