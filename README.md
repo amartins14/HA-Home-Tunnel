@@ -91,7 +91,7 @@ The app's **Documentation** tab in Home Assistant walks through every screen.
 
 ## Optional: sensors in Home Assistant
 
-The integration itself is required for the dashboard. It also creates status, traffic, latency and security-review sensors; using those in automations and cards is optional.
+The integration itself is required for the dashboard. It also creates status, traffic, latency and security-review sensors; using those in automations and cards is optional. Only one Home Tunnel integration entry can be added.
 
 ## Security at a glance
 
