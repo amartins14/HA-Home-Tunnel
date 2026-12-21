@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.1
+
+- make the supervisor-token test portable across platforms.
+
 ## 0.7.24
 
 - "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.
