@@ -2,6 +2,10 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.9.1
+
+- check integration version lockstep and app changelog heading.
+
 ## 0.9.0
 
 Home Tunnel app 0.9.0, with integration 0.5.0. The IIS relay is unchanged at 0.5.8.
