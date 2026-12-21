@@ -4,11 +4,14 @@ Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. R
 
 ## 0.10.1
 
-Home Tunnel app 0.10.1, with relay 0.5.9. The integration is unchanged at 0.6.0. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
+Home Tunnel app 0.10.1, with relay 0.5.9. The integration is unchanged at 0.6.0. Both sides are fixed, and each works with the older version of the other. For the whole fix, also update the relay by hand on the IIS host by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`.
 
-- Fix: **one slow visitor no longer holds up everyone else.** When a phone on a weak network, or one that had just changed network, stopped reading, the relay waited for it for up to 10 seconds per message. Meanwhile other visitors got nothing, and the tunnel could drop. Each visitor's live connection now has its own queue in the relay. A visitor that takes nothing for 10 seconds, or has more than 16 MB waiting, is disconnected on its own. All queues together are limited to 32 MB; if they fill up, the visitor with the most waiting is disconnected.
-- Fix: the relay no longer drops the tunnel when one message to Home Assistant takes more than 10 seconds to send. Only the request or live connection it belongs to fails. A connection that is really gone is still noticed within the same limits as before.
-- When Home Assistant ends a live connection, the visitor now gets the last messages and a normal close instead of a cut connection.
+- Fix: **one slow visitor no longer holds up everyone else.** When a phone on a weak network, or one that had just changed network, stopped reading, the relay waited for it for up to 10 seconds per message. Meanwhile other visitors got nothing, and the tunnel could drop. From relay 0.5.9, each visitor's live connection has its own queue in the relay. A visitor that takes nothing for 10 seconds, or has more than 16 MB waiting, is disconnected on its own. All queues together are limited to 32 MB; if they fill up, the visitor with the most waiting is disconnected.
+- Fix (relay 0.5.9): the relay no longer drops the tunnel when one message to Home Assistant takes more than 10 seconds to send. Only the request or live connection it belongs to fails. A connection that is really gone is still noticed within the same limits as before.
+- From relay 0.5.9, when Home Assistant ends a live connection, the visitor gets the last messages and a normal close instead of a cut connection.
+- Fix (app): one slow page or live connection no longer drops the tunnel for everyone. When the relay didn't take a message within 10 seconds, the app used to close the whole tunnel. Now only the affected request or browser connection ends, and the tunnel stays up through a short pause (tested with 13 seconds).
+- The app's heartbeats go ahead of waiting page data, so a busy tunnel isn't mistaken for a broken one. The tunnel still closes when the connection breaks, when the relay stops answering (after 30 to 45 seconds), when a message is invalid, or when the audit log can't be written.
+- Fix: the app no longer cancels a response that hasn't started or has already ended. The relay answers that by dropping the tunnel.
 
 ## 0.10.0
 

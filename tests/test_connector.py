@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import gzip
@@ -767,5 +768,335 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(redirected_hits, [])
         finally:
             await runner.cleanup()
+
+
+class GatedTunnel(FakeTunnel):
+    """Takes frames like a transport whose peer stopped reading: a frame is handed over, then the
+    send doesn't return until the gate opens."""
+    def __init__(self):
+        super().__init__(); self.gate = asyncio.Event()
+    async def send_json(self, value):
+        await super().send_json(value)
+        await self.gate.wait()
+
+
+def rid(number): return f"{number:032x}"
+
+
+class SlowRelayTests(unittest.IsolatedAsyncioTestCase):
+    """A send that is slow or fails ends one request or socket, never the tunnel."""
+    def setUp(self):
+        self.enterContext(patch.object(connector, "SEND_TIMEOUT", 0.05))
+        logging.getLogger("amdeploy-tunnel").disabled = True
+        self.addCleanup(setattr, logging.getLogger("amdeploy-tunnel"), "disabled", False)
+
+    def blocked(self, local=None):
+        """A connector whose transport is stuck on a data frame of another request."""
+        tunnel = GatedTunnel()
+        relay = connector.Connector(tunnel, local)
+        relay.queue({"type": "blocker"})
+        self.addAsyncCleanup(self.stop, relay)
+        return tunnel, relay
+
+    async def stop(self, relay):
+        relay.stop_sending()
+        relay.writer.cancel()
+        await asyncio.gather(relay.writer, return_exceptions=True)
+
+    async def finish(self, relay):
+        await asyncio.gather(*[task for _, task in relay.jobs.values()], return_exceptions=True)
+
+    async def drained(self, tunnel, relay):
+        tunnel.gate.set()
+        await asyncio.wait_for(relay.writer, 5)
+        self.assertFalse(tunnel.closed)
+        return tunnel.sent[1:]
+
+    async def test_heartbeats_go_ahead_of_queued_page_data_and_do_not_pile_up(self):
+        tunnel, relay = self.blocked()
+        for number in range(3): relay.queue({"type": "http_response", "id": rid(number)})
+        with patch.object(connector, "HEARTBEAT_INTERVAL", 0.01), patch.object(connector.METRICS, "audit_ok", True), \
+                patch.object(connector.METRICS, "forwarding_ready", return_value=True):
+            heartbeat = asyncio.create_task(relay.heartbeat())
+            await asyncio.sleep(0.2)
+            self.assertFalse(heartbeat.done())
+            heartbeat.cancel()
+        sent = await self.drained(tunnel, relay)
+        self.assertEqual([frame["type"] for frame in sent], ["ping", "connector_ready"] + ["http_response"] * 3)
+        self.assertEqual([frame["id"] for frame in sent[2:]], [rid(0), rid(1), rid(2)])
+
+    async def test_late_final_reply_ends_only_that_request(self):
+        tunnel, relay = self.blocked(FakeLocal(Response()))
+        await relay.dispatch(json.dumps(request()))
+        await self.finish(relay)
+        self.assertFalse(relay.jobs)
+        # The reply was never written, so the visitor gets one short error instead.
+        sent = await self.drained(tunnel, relay)
+        self.assertEqual([(frame["type"], frame["status"]) for frame in sent], [("http_response", 502)])
+
+    async def test_reply_already_being_written_is_not_answered_twice(self):
+        tunnel = GatedTunnel(); relay = connector.Connector(tunnel, FakeLocal(Response()))
+        self.addAsyncCleanup(self.stop, relay)
+        await relay.http(request())
+        tunnel.gate.set()
+        await asyncio.wait_for(relay.writer, 5)
+        self.assertEqual([frame["status"] for frame in tunnel.sent], [200])
+        self.assertFalse(tunnel.closed)
+
+    async def test_no_abort_when_http_start_was_never_written(self):
+        # Relays drop the tunnel on http_abort for a response that hasn't started.
+        tunnel, relay = self.blocked(FakeLocal(Response(headers={"Content-Type": "text/event-stream"})))
+        await relay.dispatch(json.dumps(request()))
+        await self.finish(relay)
+        sent = await self.drained(tunnel, relay)
+        self.assertEqual([(frame["type"], frame.get("status")) for frame in sent], [("http_response", 502)])
+
+    async def test_abort_follows_an_http_start_that_was_written(self):
+        tunnel = GatedTunnel(); relay = connector.Connector(tunnel, FakeLocal(Response(headers={"Content-Type": "text/event-stream"})))
+        self.addAsyncCleanup(self.stop, relay)
+        await relay.http(request())
+        tunnel.gate.set()
+        await asyncio.wait_for(relay.writer, 5)
+        self.assertEqual([frame["type"] for frame in tunnel.sent], ["http_start", "http_abort"])
+        self.assertFalse(tunnel.closed)
+
+    async def test_no_abort_after_http_end_was_written(self):
+        # Relays also drop the tunnel on http_abort for a response that has ended.
+        class EndStalls(FakeTunnel):
+            async def send_json(self, value):
+                await super().send_json(value)
+                if value["type"] == "http_chunk": relay.http_acks[RID][1].set()
+                if value["type"] == "http_end": await asyncio.sleep(0.2)
+        tunnel = EndStalls(); relay = connector.Connector(tunnel, FakeLocal(Response(headers={"Content-Type": "text/event-stream"})))
+        await relay.http(request())
+        await asyncio.wait_for(relay.writer, 5)
+        self.assertEqual([frame["type"] for frame in tunnel.sent], ["http_start", "http_chunk", "http_end"])
+        self.assertFalse(tunnel.closed)
+
+    async def test_refusals_never_hold_up_the_receive_loop(self):
+        tunnel, relay = self.blocked()
+        idle = asyncio.create_task(asyncio.sleep(30)); self.addCleanup(idle.cancel)
+        relay.jobs = {str(number): ("http", idle) for number in range(connector.MAX_HTTP_JOBS)}
+        started = time.monotonic()
+        await relay.dispatch(json.dumps(request(id=rid(1))))
+        with patch.object(connector.GUARD, "denied", return_value="RU"):
+            await relay.dispatch(json.dumps(request(id=rid(2))))
+        await relay.dispatch('{"type":"pong"}')
+        self.assertLess(time.monotonic() - started, 0.04)
+        with patch.object(connector, "MAX_NOTICES", 2):
+            await relay.dispatch(json.dumps(request(id=rid(3))))  # bounded: this one is dropped
+        sent = await self.drained(tunnel, relay)
+        self.assertEqual([(frame["id"], frame["status"]) for frame in sent], [(rid(1), 503), (rid(2), 403)])
+
+    def ws_local(self, frames):
+        class Socket:
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            def __aiter__(self): return self.read()
+            async def read(self):
+                for data in frames: yield types.SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=data)
+        class Local:
+            async def ws_connect(self, *args, **kwargs): return Socket()
+        return Local()
+
+    async def test_late_ws_ready_closes_only_that_socket(self):
+        tunnel, relay = self.blocked(self.ws_local([b"1"]))
+        await relay.websocket({"id": RID, "path": "/api/websocket", "headers": {}})
+        self.assertEqual([frame["type"] for frame in await self.drained(tunnel, relay)], ["ws_close"])
+        self.assertFalse(relay.sockets)
+
+    async def test_dropped_ws_data_closes_the_socket_and_leaves_no_gap(self):
+        class StallsLater(GatedTunnel):
+            async def send_json(self, value):
+                self.sent.append(value)
+                if value["type"] == "blocker": await self.gate.wait()
+                elif value["type"] == "ws_data": relay.queue({"type": "blocker"})  # another request's data is next
+        tunnel = StallsLater(); relay = connector.Connector(tunnel, self.ws_local([b"1", b"2", b"3"]))
+        self.addAsyncCleanup(self.stop, relay)
+        await relay.websocket({"id": RID, "path": "/api/websocket", "headers": {}})
+        tunnel.gate.set()
+        await asyncio.wait_for(relay.writer, 5)
+        own = [(frame["type"], frame.get("data")) for frame in tunnel.sent if frame.get("id") == RID]
+        self.assertEqual(own, [("ws_ready", None), ("ws_data", base64.b64encode(b"1").decode()), ("ws_close", None)])
+        self.assertFalse(tunnel.closed)
+
+    async def test_one_failed_send_is_not_a_broken_transport(self):
+        class FailsOnce(FakeTunnel):
+            async def send_json(self, value):
+                if not self.sent:
+                    self.sent.append(None)
+                    raise ValueError("this frame only")
+                await super().send_json(value)
+        tunnel = FailsOnce(); relay = connector.Connector(tunnel, FakeLocal(Response()))
+        await relay.http(request())
+        await relay.http(request(id=rid(1)))
+        self.assertEqual(tunnel.sent[-1]["status"], 200)
+        self.assertFalse(tunnel.closed)
+
+    async def test_http_start_that_could_not_be_written_gets_an_error_not_an_abort(self):
+        class NoStart(FakeTunnel):
+            async def send_json(self, value):
+                if value["type"] == "http_start": raise ValueError("this frame only")
+                await super().send_json(value)
+        tunnel = NoStart()
+        await connector.Connector(tunnel, FakeLocal(Response(headers={"Content-Type": "text/event-stream"}))).http(request())
+        self.assertEqual([(frame["type"], frame.get("status")) for frame in tunnel.sent], [("http_response", 502)])
+        self.assertFalse(tunnel.closed)
+
+    async def test_unexpected_task_error_does_not_close_the_tunnel(self):
+        async def fails(): raise RuntimeError("bug in one request")
+        relay = connector.Connector(FakeTunnel(), None)
+        relay.spawn(request(), fails())
+        await asyncio.sleep(0.05)
+        self.assertFalse(relay.jobs)
+        self.assertFalse(relay.tunnel.closed)
+
+    async def test_broken_transport_closes_the_tunnel_and_releases_waiting_requests(self):
+        class Broken(FakeTunnel):
+            async def send_json(self, value): raise aiohttp.ClientConnectionResetError("gone")
+        tunnel = Broken(); relay = connector.Connector(tunnel, FakeLocal(Response()))
+        await relay.http(request())
+        await asyncio.sleep(0)
+        self.assertTrue(tunnel.closed)
+        with self.assertRaises(ConnectionError):
+            await relay.send({"type": "ws_ready", "id": RID})
+        self.assertFalse(relay.notices or relay.data)
+
+
+class StalledSocketTests(unittest.IsolatedAsyncioTestCase):
+    """The same over a real WebSocket whose other end stops reading."""
+    BODY = 4 * 1024 * 1024  # more than the kernel buffers of a loopback connection hold
+
+    def setUp(self):
+        async def idle(self): await asyncio.sleep(3600)
+        self.enterContext(patch.object(connector.Connector, "watch_public", idle))
+        self.enterContext(patch.object(connector.METRICS, "audit_ok", True))
+        self.enterContext(patch.object(connector.METRICS, "forwarding_ready", return_value=True))
+        logging.getLogger("amdeploy-tunnel").disabled = True
+        self.addCleanup(setattr, logging.getLogger("amdeploy-tunnel"), "disabled", False)
+
+    async def tunnel(self, handler, local):
+        """Connect a Connector, with connect()'s WebSocket settings, to a relay run by handler(ws)."""
+        self.connections = 0
+        async def accept(request):
+            self.connections += 1
+            ws = web.WebSocketResponse(max_msg_size=policy.MAX_FRAME, compress=False)
+            await ws.prepare(request)
+            self.server_transport = request.transport
+            with contextlib.suppress(aiohttp.WSMessageTypeError):  # the connector closed at the end of the test
+                await handler(ws)
+            return ws
+        app = web.Application(); app.router.add_get("/", accept)
+        runner = web.AppRunner(app, shutdown_timeout=0.1); await runner.setup(); self.addAsyncCleanup(runner.cleanup)
+        site = web.TCPSite(runner, "127.0.0.1", 0); await site.start()
+        session = aiohttp.ClientSession(); self.addAsyncCleanup(session.close)
+        ws = await session.ws_connect(f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/", heartbeat=20,
+                                      max_msg_size=policy.MAX_FRAME, compress=0, timeout=aiohttp.ClientWSTimeout(ws_receive=90, ws_close=0.2))
+        relay = connector.Connector(ws, local)
+        self.running = asyncio.create_task(relay.run())
+        async def stop():
+            self.running.cancel()
+            await asyncio.gather(self.running, return_exceptions=True)
+            await ws.close()
+        self.addAsyncCleanup(stop)
+        return relay
+
+    def local(self):
+        body = self.BODY
+        class Socket:
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            def __aiter__(self): return self.read()
+            async def read(self):
+                for number in range(1000):
+                    await asyncio.sleep(0.001)
+                    yield types.SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=number.to_bytes(4, "big") + bytes(256 * 1024))
+        class Local(FakeLocal):
+            def request(self, *args, **kwargs): return Response(blocks=[bytes(body)])
+            async def ws_connect(self, *args, **kwargs): return Socket()
+        return Local()
+
+    async def test_13_second_stall_keeps_the_tunnel(self):
+        """Real limits throughout. The stall starts just before a ping is due, the longest silence it can cause."""
+        received, stalled, resumed, answered = [], asyncio.Event(), asyncio.Event(), asyncio.Event()
+        async def handler(ws):
+            async def read():
+                frame = json.loads((await ws.receive_str()))
+                received.append(frame)
+                if frame["type"] == "ping": await ws.send_json({"type": "pong"})
+                if frame.get("id") == rid(99): answered.set()
+                return frame
+            while (await read())["type"] != "connector_ready": pass
+            await asyncio.sleep(connector.HEARTBEAT_INTERVAL - 0.5)
+            await ws.send_json({"type": "ws_open", "id": rid(50), "path": "/api/websocket", "headers": {}, "native_client": True})
+            for number in range(6): await ws.send_json(request(id=rid(number)))
+            stalled.set()
+            await asyncio.sleep(13)
+            resumed.set()
+            received.append({"type": "resumed"})
+            await ws.send_json(request(id=rid(99)))
+            while True: await read()
+        relay = await self.tunnel(handler, self.local())
+        await asyncio.wait_for(stalled.wait(), 15)
+        await asyncio.sleep(12)
+        self.assertFalse(resumed.is_set())
+        self.assertTrue(relay.writing, "the peer's stall must really block the transport")
+        self.assertFalse(relay.jobs, "requests end after 10 s; the tunnel does not")
+        await asyncio.wait_for(answered.wait(), 15)
+        self.assertFalse(self.running.done())
+        self.assertFalse(relay.tunnel.closed)
+        self.assertEqual(self.connections, 1)
+        after = received[[frame["type"] for frame in received].index("resumed") + 1:]
+        # Every request got exactly one answer, and nothing the relay would reject.
+        for number in range(6):
+            self.assertEqual(len([frame for frame in after if frame.get("id") == rid(number)]), 1)
+        self.assertFalse([frame for frame in after if frame["type"] == "http_abort"])
+        self.assertEqual([frame["status"] for frame in after if frame.get("id") == rid(99)], [200])
+        # The browser socket's data has no gap before its close.
+        own = [frame for frame in after if frame.get("id") == rid(50)]
+        self.assertEqual([own[0]["type"], own[-1]["type"]], ["ws_ready", "ws_close"])
+        numbers = [int.from_bytes(base64.b64decode(frame["data"])[:4], "big") for frame in own[1:-1]]
+        self.assertEqual(numbers, list(range(len(numbers))))
+        self.assertIn("ping", [frame["type"] for frame in after])
+
+    async def test_relay_that_never_answers_pings_is_dropped_at_the_pong_limit(self):
+        # Page data blocks the transport, so the pong limit can't depend on a send finishing.
+        async def handler(ws):
+            for number in range(6): await ws.send_json(request(id=rid(number)))
+            await asyncio.sleep(60)
+        with patch.object(connector, "HEARTBEAT_INTERVAL", 0.1), patch.object(connector, "PONG_TIMEOUT", 1.5):
+            started = time.monotonic()
+            relay = await self.tunnel(handler, self.local())
+            await asyncio.sleep(1)
+            self.assertTrue(relay.writing)
+            self.assertFalse(self.running.done())
+            await asyncio.wait_for(asyncio.shield(self.running), 5)
+        self.assertGreater(time.monotonic() - started, 1.4)
+        self.assertFalse(relay.jobs)
+
+    async def test_broken_connection_ends_the_tunnel_at_once(self):
+        async def handler(ws):
+            for number in range(6): await ws.send_json(request(id=rid(number)))
+            await asyncio.sleep(0.5)
+            self.server_transport.abort()
+            await asyncio.sleep(60)
+        relay = await self.tunnel(handler, self.local())
+        with contextlib.suppress(policy.ProtocolError):  # an error frame or a plain end, depending on the platform
+            await asyncio.wait_for(asyncio.shield(self.running), 5)
+        self.assertTrue(self.running.done())
+        self.assertFalse(relay.jobs)
+
+    async def test_protocol_violation_and_audit_failure_still_end_the_tunnel(self):
+        async def invalid(ws):
+            await ws.send_str('{"type":"unknown"}')
+            await asyncio.sleep(60)
+        await self.tunnel(invalid, None)
+        with self.assertRaises(policy.ProtocolError):
+            await asyncio.wait_for(asyncio.shield(self.running), 5)
+        async def silent(ws): await asyncio.sleep(60)
+        with patch.object(connector, "HEARTBEAT_INTERVAL", 0.05), patch.object(connector.METRICS, "audit_ok", False):
+            await self.tunnel(silent, None)
+            await asyncio.wait_for(asyncio.shield(self.running), 5)
+
 
 if __name__ == "__main__": unittest.main(verbosity=2)
