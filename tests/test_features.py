@@ -50,6 +50,27 @@ class TrafficAndLockdownMetricsTests(unittest.TestCase):
             self.assertEqual(restored.traffic_history()["minutes"][-1], row)
             self.assertEqual(restored.traffic_history()["fields"][0], "minute")
 
+    def test_traffic_signins_count_completed_logins_not_authenticated_sessions(self):
+        with tempfile.TemporaryDirectory() as directory, patch("metrics.time.time", return_value=1_800_000_000.0):
+            metrics = Metrics(Path(directory) / "ips.json", Path(directory) / "traffic.json")
+            metrics.connected = True
+            signins = lambda: sum(row[7] for row in metrics.traffic)
+
+            metrics.login_flow_started("flow-0001", "https://home-assistant.io/iOS")
+            metrics.login_completed("flow-0001", "203.0.113.7", "Home Assistant/2026.1 (iOS 19)")
+            self.assertEqual(signins(), 1)
+
+            # The new app's WebSocket authenticates, drops and reconnects without logging in again.
+            metrics.authenticated("first", "203.0.113.7")
+            metrics.closed("first")
+            metrics.authenticated("second", "198.51.100.2")
+            self.assertEqual(signins(), 1)
+            self.assertEqual(metrics.snapshot()["authenticated_connections"], 1)
+
+            metrics.login_completed("flow-0002", "198.51.100.2", None)
+            self.assertEqual(signins(), 2)
+            self.assertEqual(metrics.snapshot()["authenticated_connections"], 1)
+
     def test_traffic_history_drops_old_or_malformed_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "traffic.json"
