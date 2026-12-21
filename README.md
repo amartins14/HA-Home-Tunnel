@@ -78,8 +78,8 @@ Home Tunnel has two parts inside Home Assistant, and you need both: the **app** 
 
    [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=amartins14&repository=HA-Home-Tunnel&category=integration)
    [![Open your Home Assistant instance and start setting up Home Tunnel.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_tunnel)
-4. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root. See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
-5. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, paste the `web.config` line it gives you into the relay, then enter the relay's address.
+4. **Deploy the relay.** Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to your IIS site's root, then copy `web.config.example` to `web.config` (the ZIP never contains a `web.config`, so an update can't overwrite yours). See the [relay deployment guide](docs/RELAY-DEPLOYMENT.md).
+5. **Pair.** Open **Home Tunnel** from the sidebar and follow the three setup steps: create a setup code, paste the `HaTunnelBootstrapCodeHash` line it gives you into the relay's `web.config`, then enter the relay's address.
 6. **Turn on forwarding** once the connector shows as connected, then sign in to Home Assistant from outside your network to check it works.
 
 The app's **Documentation** tab in Home Assistant walks through every screen.
@@ -87,11 +87,11 @@ The app's **Documentation** tab in Home Assistant walks through every screen.
 ## Updating
 
 - **App and integration:** Home Assistant offers app updates under **Settings → Updates**, and HACS offers integration updates. Update them together.
-- **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Copy the new `App_Code` files over the old ones and leave `web.config` and `App_Data` alone. See [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay).
+- **Relay:** updated by hand. The dashboard tells you when a new relay is out and links to the release. Follow [Updating the IIS relay](docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): it replaces the code and static files and keeps your `web.config` and `App_Data`.
 
 ## Optional: sensors in Home Assistant
 
-The integration itself is required for the dashboard. It also creates status, traffic, latency and security-review sensors; using those in automations and cards is optional.
+The integration itself is required for the dashboard. It also creates status, traffic, latency and security-review sensors; using those in automations and cards is optional. Only one Home Tunnel integration entry can be added.
 
 ## Security at a glance
 

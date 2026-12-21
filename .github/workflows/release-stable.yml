@@ -51,7 +51,18 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $asset = "dist/home-tunnel-relay-$relayVersion.zip"
-          Compress-Archive -Path 'relay/*' -DestinationPath $asset -CompressionLevel Optimal
+          # Ship web.config as web.config.example so extracting the ZIP over a configured site cannot overwrite its bootstrap hash.
+          $stage = Join-Path ([System.IO.Path]::GetTempPath()) "relay-package-$([guid]::NewGuid())"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path 'relay/*' -Destination $stage -Recurse
+          Move-Item -Path (Join-Path $stage 'web.config') -Destination (Join-Path $stage 'web.config.example')
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $asset -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $stage
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $asset).Path)
+          try { $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }) } finally { $zip.Dispose() }
+          if ($names -contains 'web.config') { throw 'Relay ZIP must not contain a root web.config' }
+          if ($names -notcontains 'web.config.example') { throw 'Relay ZIP must contain web.config.example' }
           $output = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, "app_version=$appVersion`nrelay_version=$relayVersion`nasset=$asset`n", $output)
       - name: Prepare release notes

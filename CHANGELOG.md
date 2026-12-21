@@ -2,6 +2,34 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.9.1
+
+- check integration version lockstep and app changelog heading.
+
+## 0.9.0
+
+Home Tunnel app 0.9.0, with integration 0.5.0. The IIS relay is unchanged at 0.5.8.
+
+- **Integration 0.5.0: only one Home Tunnel entry can be added.** The dashboard always used just one entry, so a second one was misleading. Adding the integration again now stops with Home Assistant's "Already configured" message and leaves your entry as it is. If you already have more than one, none is removed for you; delete the extra ones under **Settings → Devices & services**. The app itself behaves as before.
+
+## 0.8.6
+
+Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
+
+- Fix: a Home Assistant page that opens a live connection (a WebSocket) can no longer break the whole tunnel because of an odd visitor address. The relay used to pass the visitor's address along as-is, and if it was ever not a valid IP address the app rejected the message and dropped the tunnel for everyone. The relay now checks the address the same way it does for normal requests and leaves it out when it isn't valid.
+
+## 0.8.5
+
+Home Tunnel app 0.8.5. The IIS relay (0.5.7) and the integration (0.4.2) are unchanged.
+
+- 2026-12-21: The relay ZIP now contains `web.config.example` instead of `web.config`, so extracting an update over a working relay no longer overwrites your settings or setup-code hash. On a first install, copy `web.config.example` to `web.config` and then set `HaTunnelBootstrapCodeHash`. To update, follow [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): replace `App_Code`, the `.ashx` files and `robots.txt`, keep your `web.config` and `App_Data`, and merge any new settings from `web.config.example`.
+
+## 0.8.4
+
+Home Tunnel app 0.8.4, with integration 0.4.2. The IIS relay is unchanged at 0.5.7.
+
+- **Privacy: integration 0.4.2.** Downloaded diagnostics no longer include the app's hostname, caller IP addresses, sign-in details, lockdown candidates, country denial records or device labels. The metrics token stays redacted, and totals such as request counts and denials per country are still included. A diagnostics file downloaded with an earlier version may contain these details, so check it before sharing it.
+
 ## 0.8.3
 
 Home Tunnel app 0.8.3, with integration 0.4.1. The IIS relay is unchanged at 0.5.7.

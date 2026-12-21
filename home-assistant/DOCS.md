@@ -24,12 +24,12 @@ Enter the 64 characters it prints in the integration, and turn Protection mode b
 
 ## First-time setup
 
-You need the relay files on your IIS site first. Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to the site root. The [relay deployment guide](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md) covers the IIS settings.
+You need the relay files on your IIS site first. Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and extract it into the site root, then copy `web.config.example` to `web.config`. The [relay deployment guide](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md) covers the IIS settings.
 
 Then open the dashboard. Until it is paired, **Overview** shows three steps:
 
 1. **Create a setup code.** The app makes a one-time code and keeps it. The relay only ever gets its hash.
-2. **Add its hash to the relay.** Copy the `web.config` line shown and replace the empty `HaTunnelBootstrapCodeHash` line in the relay's `web.config`, using your host's file manager or FTP. Treat that line as a password.
+2. **Add its hash to the relay.** Copy the `web.config` line shown and set the empty `HaTunnelBootstrapCodeHash` line in the relay's `web.config` (the copy of `web.config.example`), using your host's file manager or FTP. Treat that line as a password.
 3. **Connect to the relay.** Enter the relay's public address, such as `https://tunnel.example.com`, with no path, and choose **Pair**.
 
 The app and relay prove to each other that they know the code, without sending it, and agree a permanent connector key. Pairing retries until it works or the code expires after 24 hours. If the relay rejects the hash, check the `web.config` line and the address.
@@ -87,7 +87,7 @@ Don't use Home Assistant's own `ip_ban_enabled` for this: behind the tunnel ever
 
 ### Relay
 
-The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by copying its new `App_Code` files to IIS.
+The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by hand, following the update guide (it keeps your `web.config`).
 
 ### Notifications
 
@@ -176,6 +176,8 @@ trusts the other add-ons on it to claim an address, so run only add-ons you trus
 ## Sensors
 
 The required integration also adds sensors for status, traffic, latency, reconnects and the security review, for use in automations and cards.
+
+Only one Home Tunnel integration entry can be added. **Reconfigure** on that entry changes the token; to change the hostname or port, delete the entry and add the integration again.
 
 ## What is stored
 
