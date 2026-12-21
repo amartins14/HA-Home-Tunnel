@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.9.0
+
+Home Tunnel app 0.9.0, with integration 0.5.0. The IIS relay is unchanged at 0.5.8.
+
+- **Integration 0.5.0: only one Home Tunnel entry can be added.** The dashboard always used just one entry, so a second one was misleading. Adding the integration again now stops with Home Assistant's "Already configured" message and leaves your entry as it is. If you already have more than one, none is removed for you; delete the extra ones under **Settings → Devices & services**. The app itself behaves as before.
+
 ## 0.8.6
 
 Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.

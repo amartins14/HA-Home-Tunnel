@@ -177,6 +177,8 @@ trusts the other add-ons on it to claim an address, so run only add-ons you trus
 
 The required integration also adds sensors for status, traffic, latency, reconnects and the security review, for use in automations and cards.
 
+Only one Home Tunnel integration entry can be added. **Reconfigure** on that entry changes the token; to change the hostname or port, delete the entry and add the integration again.
+
 ## What is stored
 
 Everything stays in the app's private data:
