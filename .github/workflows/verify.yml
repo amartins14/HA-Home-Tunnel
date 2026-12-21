@@ -42,15 +42,15 @@ jobs:
           printf '{"homeassistant_url":"http://ha.example.test:8123"}\n' > "$options"
           chmod 600 "$options"
           docker run --rm --network none --volume "$options:/data/options.json:ro" --entrypoint /app/start.sh home-tunnel-check python -c "from policy import LOCAL; assert LOCAL == 'http://ha.example.test:8123'; print('Connector option loaded through restricted environment')"
-      - name: Load custom integration at its minimum supported Core version
+      - name: Load and test custom integration at its minimum supported Core version
         run: |
-          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --workdir /work --entrypoint python3 ghcr.io/home-assistant/home-assistant:2026.9.0 -c "import home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor"
-      - name: Load custom integration at Core 2026.12.0
+          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --volume "$PWD/tests/ha:/work/tests:ro" --workdir /work --entrypoint sh ghcr.io/home-assistant/home-assistant:2026.9.0 -c "python3 -c 'import home_tunnel, home_tunnel.api, home_tunnel.websocket, home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor' && python3 -m unittest discover -s tests -v"
+      - name: Load and test custom integration at Core 2026.12.0
         run: |
-          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --workdir /work --entrypoint python3 ghcr.io/home-assistant/home-assistant:2026.12.0 -c "import home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor"
-      - name: Load custom integration at current stable Core
+          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --volume "$PWD/tests/ha:/work/tests:ro" --workdir /work --entrypoint sh ghcr.io/home-assistant/home-assistant:2026.12.0 -c "python3 -c 'import home_tunnel, home_tunnel.api, home_tunnel.websocket, home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor' && python3 -m unittest discover -s tests -v"
+      - name: Load and test custom integration at current stable Core
         run: |
-          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --workdir /work --entrypoint python3 ghcr.io/home-assistant/home-assistant:stable -c "import home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor"
+          docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --volume "$PWD/tests/ha:/work/tests:ro" --workdir /work --entrypoint sh ghcr.io/home-assistant/home-assistant:stable -c "python3 -c 'import home_tunnel, home_tunnel.api, home_tunnel.websocket, home_tunnel.config_flow, home_tunnel.coordinator, home_tunnel.diagnostics, home_tunnel.sensor, home_tunnel.binary_sensor' && python3 -m unittest discover -s tests -v"
 
   relay:
     runs-on: windows-latest

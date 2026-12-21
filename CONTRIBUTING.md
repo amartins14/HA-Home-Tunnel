@@ -25,6 +25,14 @@ python3 -m venv .venv
 docker build --tag home-tunnel-check home-assistant
 ```
 
+The integration's behaviour tests are in `tests/ha/` and need Home Assistant, so
+the command above skips them. They run inside its container image, which already has
+everything they use:
+
+```sh
+docker run --rm --network none --volume "$PWD/custom_components/home_tunnel:/work/home_tunnel:ro" --volume "$PWD/tests/ha:/work/tests:ro" --workdir /work --entrypoint python3 ghcr.io/home-assistant/home-assistant:stable -m unittest discover -s tests -v
+```
+
 The relay checks require Windows with the .NET Framework 4.8 compiler and runtime.
 From PowerShell:
 
