@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.6
+
+Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
+
+- Fix: a Home Assistant page that opens a live connection (a WebSocket) can no longer break the whole tunnel because of an odd visitor address. The relay used to pass the visitor's address along as-is, and if it was ever not a valid IP address the app rejected the message and dropped the tunnel for everyone. The relay now checks the address the same way it does for normal requests and leaves it out when it isn't valid.
+
 ## 0.8.5
 
 Home Tunnel app 0.8.5. The IIS relay (0.5.7) and the integration (0.4.2) are unchanged.
