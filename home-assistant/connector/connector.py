@@ -35,6 +35,28 @@ PUBLIC_CHECK_TIMEOUT = 15
 PUBLIC_CHECK_FAILURES = 2
 PUBLIC_CHECK_START_DELAY = 15
 HEARTBEAT_INTERVAL = 5
+RETRY_FIRST, RETRY_MAX = 2, 8
+
+class Retry:
+    """How long to wait before connecting again: 2 s, then 8 s until a session gets a relay pong.
+
+    8 s (plus up to 1 s of jitter) brings the tunnel back within about 10 s of the relay, however long
+    it was gone. The relay refuses an address after 10 connects in a minute, so there is no step in
+    between: a session needs 5 s to get its first pong, which keeps connects at least 7 s apart in any
+    mix of failures and short sessions, apart from the first retry after a start."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.delay = RETRY_FIRST
+
+    def next(self):
+        delay, self.delay = self.delay, RETRY_MAX
+        return delay
+
+
+RETRY = Retry()
+
 
 def write_runtime_status(connection, forwarding_enabled=False, error=None):
     try:
@@ -338,6 +360,7 @@ class Connector:
             self.spawn(message, self.http(message) if kind == "http" else self.websocket(message))
         elif kind == "pong":
             self.last_pong = now
+            RETRY.reset()  # the relay answered, so however this session ends, retry soon
         elif kind in {"ws_data", "ws_close"}:
             socket = self.sockets.get(message["id"])
             if socket is None:
@@ -499,15 +522,13 @@ async def main():
         AUDIT.close()
 
 async def reconnect():
-    delay = 2
+    RETRY.reset()
     while True:
         try:
             await connect()
-            delay = 2
         except Exception as error:
             LOG.warning("Tunnel unavailable (%s); retrying", type(error).__name__)
-        await asyncio.sleep(delay + random.uniform(0, 1))
-        delay = min(30, delay * 2)
+        await asyncio.sleep(RETRY.next() + random.uniform(0, 1))
 
 async def run_until_stopped():
     """Handle HA's Stop signal even when Python is the container's PID 1."""

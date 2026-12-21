@@ -996,6 +996,9 @@ async def disable(request):
     return await set_forwarding(request, False)
 
 
+CONNECTOR_STABLE = 60  # seconds a connector process must run before a restart counts as a first one
+
+
 async def connector_supervisor():
     global child
     delay = 2
@@ -1011,10 +1014,13 @@ async def connector_supervisor():
                 env["HOME_TUNNEL_METRICS_TOKEN"] = ensure_metrics_token()
                 env["HOME_TUNNEL_FORWARD_CLIENT_IP"] = "1" if forward_client_ip_option() else "0"
                 child = await asyncio.create_subprocess_exec(sys.executable, "-u", "/app/connector.py", env=env)
+                started = time.monotonic()
                 LOG.info("Home Tunnel connector process started")
                 await child.wait()
                 LOG.warning("Home Tunnel connector process stopped; restarting")
                 child = None
+                if time.monotonic() - started >= CONNECTOR_STABLE:
+                    delay = 2
                 await asyncio.sleep(delay)
                 delay = min(30, delay * 2)
         else:

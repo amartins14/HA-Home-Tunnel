@@ -193,7 +193,7 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 
 ## Troubleshooting
 
-- **Connector offline:** check the relay address opens in a browser, the IIS site has WebSockets on, and its app pool can write to `App_Data`.
+- **Connector offline:** check the relay address opens in a browser, the IIS site has WebSockets on, and its app pool can write to `App_Data`. The app keeps retrying, and reconnects within about 10 seconds of the relay being back.
 - **The app log says "Relay name lookup failed":** Home Assistant's DNS didn't answer for the relay's name. The app keeps using the last known address and tries a fresh lookup on every new connection, so the tunnel stays up. If it happens often, check the DNS servers under **Settings → System → Network**.
 - **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code, the relay is still paired, or (relay 0.5.7 and newer) that hash already completed an earlier pairing. Paste the line again, or make a new code.
 - **Public check failing:** the relay answers, but requests aren't coming back through this tunnel. Usually a proxy or CDN in front of IIS, or a second relay worker. The app reconnects on its own.

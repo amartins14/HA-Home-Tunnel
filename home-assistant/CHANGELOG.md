@@ -2,12 +2,14 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
-## 0.8.7
+## 0.9.4
 
-Home Tunnel app 0.8.7. The IIS relay (0.5.8) and the integration (0.4.2) are unchanged.
+Home Tunnel app 0.9.4. The IIS relay (0.5.8) and the integration are unchanged.
 
 - Fix: the tunnel keeps working when Home Assistant can't look up the relay's name. A failed lookup used to fail the public check twice, so the app closed a tunnel that was working and couldn't reconnect until lookups came back. The app now remembers the last address a lookup returned and uses it when a fresh lookup fails or takes longer than 3 seconds, for the tunnel, the public check, everything else it asks the relay, and the certificate check. The relay's HTTPS certificate is still checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
 - If a lookup fails and no address is remembered yet, the public check is skipped instead of counting towards a reconnect.
+- Fix: the tunnel comes back within about 10 seconds of the relay being available again, for example after a relay update. The wait between attempts could grow to 30 seconds, and stayed there after a working connection ended with an error. It is now at most about 9 seconds, and starts again at 2 seconds after any connection the relay answered on. This stays under the relay's limit of 10 connections a minute.
+- The app also restarts its connector process quickly again after it has run for a minute. Each restart, such as after changing the Home Assistant address, used to make the next one slower.
 
 ## 0.8.6
 

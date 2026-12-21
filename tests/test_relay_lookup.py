@@ -199,7 +199,7 @@ class RelayLookupTests(unittest.IsolatedAsyncioTestCase):
         self.use(patch.object(relaydns, "RESOLVER", relaydns.RelayResolver()))
 
     async def test_without_a_remembered_address_a_failed_lookup_drops_a_working_tunnel(self):
-        """The behaviour before 0.8.7, kept as a reproduction: a plain resolver, and a check that
+        """The behaviour before 0.9.4, kept as a reproduction: a plain resolver, and a check that
         counts a failed lookup like any other failure."""
         await self.start_relay()
 
