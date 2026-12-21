@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.10.0
+
+Home Tunnel app 0.10.0, with integration 0.6.0. The IIS relay is unchanged at 0.5.8.
+
+- **Integration 0.6.0: Home Assistant asks for a new metrics token when the old one stops working.** If you change `metrics_token`, or the integration has the wrong one, the entities used to just show as unavailable. Now Home Assistant prompts you to reauthenticate the Home Tunnel entry. Enter the new token; it is checked against the app first and saved only if the app accepts it. Other connection problems behave as before, and so does the app itself.
+
 ## 0.9.0
 
 Home Tunnel app 0.9.0, with integration 0.5.0. The IIS relay is unchanged at 0.5.8.
