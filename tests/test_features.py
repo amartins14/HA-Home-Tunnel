@@ -397,11 +397,17 @@ class ServiceFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data, {"targets": ["persistent_notification", "notify.mobile_app_phone"], "error": None})
 
     def test_supervisor_token_is_taken_out_of_the_environment(self):
-        with patch.dict(os.environ, {"HOME_TUNNEL_SUPERVISOR_TOKEN": "secret", "SUPERVISOR_TOKEN": "x"}):
+        # ctypes.CDLL(None) is Linux-only (it raises TypeError on Windows), so replace it with a
+        # mock. The real prctl call is never made, on any platform, and the test process is not
+        # marked non-dumpable.
+        with patch.dict(os.environ, {"HOME_TUNNEL_SUPERVISOR_TOKEN": "secret", "SUPERVISOR_TOKEN": "x"}), \
+                patch("ctypes.CDLL") as cdll:
             service.take_supervisor_token()
             self.assertEqual(service.SUPERVISOR_TOKEN, "secret")
             self.assertNotIn("HOME_TUNNEL_SUPERVISOR_TOKEN", os.environ)
             self.assertNotIn("SUPERVISOR_TOKEN", os.environ)
+            cdll.assert_called_once_with(None, use_errno=True)
+            cdll.return_value.prctl.assert_called_once_with(4, 0, 0, 0, 0)
         service.SUPERVISOR_TOKEN = ""
 
     def test_connector_environment_never_gets_the_supervisor_token(self):

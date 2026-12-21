@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.2
+
+Home Tunnel app 0.8.2, with relay 0.5.7. The integration is unchanged at 0.4.0. Update the relay by hand on the IIS host to get this fix; the app itself behaves as before.
+
+- **Security: relay 0.5.7.** A setup code can pair the relay only once. A paired relay now refuses every new pairing attempt, whatever hash sits in `web.config`. When pairing finishes, the relay records a fingerprint of the setup hash it used (never the hash itself) and keeps that record across an unpair and IIS restarts. To pair again after unpairing, you need a newly generated setup code. Before this, anyone who could read `web.config` could use the old hash to pair their own connector after an unpair. A relay paired before 0.5.7 keeps working after the update. When you unpair it, it retires whatever setup hash is in `web.config` at that moment. The relay deployment guide now explains how to blank `HaTunnelBootstrapCodeHash` once pairing finishes, and how to update or roll back without bringing back an old hash. The app already generates a fresh code each time.
+
 ## 0.8.0
 
 Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5.6, so there is nothing to update on the relay host.
