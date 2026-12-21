@@ -12,7 +12,7 @@ flowchart LR
     end
     subgraph ha[Home Assistant host]
         subgraph app[Home Tunnel app]
-            service["Setup service<br/>dashboard · pairing · alerts"]
+            service["Setup service<br/>management API · pairing · alerts"]
             connector["Connector<br/>unprivileged"]
             service -- "starts, reads metrics" --> connector
         end
@@ -36,7 +36,7 @@ flowchart LR
 
 **Connector** (`home-assistant/connector/connector.py`): runs as an unprivileged user with no capabilities, no Home Assistant configuration folder and no Home Assistant API token, and checks all of that before connecting. It validates every frame from the relay, joins each request path to the one configured Home Assistant origin, rejects redirects, and only allows Home Assistant's WebSocket and WebSockets below an app web UI's ingress address (no percent-encoded or dot segments). The relay applies the same rule and remembers its last 20 refusals for the dashboard. It also probes its own public address to prove requests return through this connection, and serves read-only metrics on the private app network (`metrics.py`, port 8100): per-caller history, 24-hour traffic and lockdown candidates.
 
-**Setup service** (`home-assistant/connector/service.py`): serves the dashboard through Home Assistant ingress (port 8099, reachable only from the Supervisor's ingress proxy) and supervises the connector process. Background tasks:
+**Setup service** (`home-assistant/connector/service.py`): serves the management API the dashboard uses (port 8099 on the private app network; every request needs the `metrics_token` as a bearer token, and no address is trusted without it) and supervises the connector process. The app has no web page of its own. Background tasks:
 
 - pairing, finalizing, and finishing interrupted key rotations;
 - checking the relay version every 5 minutes and its HTTPS certificate every 6 hours;
@@ -46,14 +46,14 @@ flowchart LR
 
 It holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
 
-**Integration** (`custom_components/home_tunnel/`): optional. Polls the metrics endpoint and exposes sensors and a binary sensor.
+**Integration** (`custom_components/home_tunnel/`): required. Its panel is the only UI. It registers the admin-only **Home Tunnel** sidebar panel, whose WebSocket commands it proxies to the setup service's API (only an allow-listed set of calls), and polls the metrics endpoint for sensors and binary sensors.
 
 ## Pairing
 
 1. The app creates a 256-bit setup code. You put `sha256(code)` in the relay's `web.config`.
 2. The app sends a nonce and its origin; the relay answers with its own nonce and an HMAC proving it knows the hash.
 3. The app checks that proof, sends its own, and both sides derive the connector key. The relay stores only a hash of it.
-4. The app finalizes; from then on the relay refuses new pairings until it is unpaired.
+4. The app finalizes; from then on the relay refuses new pairings until it is unpaired. From relay 0.5.7, finalizing also records a fingerprint of the setup hash as used. That record survives unpairing, so pairing again needs a newly generated code.
 
 The code itself is never sent. Rotation asks the relay for a new key, which works alongside the old one until the app confirms it; the relay then drops the connector so it reconnects with the new key.
 

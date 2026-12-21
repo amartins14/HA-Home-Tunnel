@@ -2,19 +2,39 @@
 
 Home Tunnel lets you reach this Home Assistant from anywhere through a relay you host on an IIS web server. This app opens an outgoing, encrypted connection to the relay; the relay sends visitors' requests down it, and the app forwards them to Home Assistant only. Nothing on your router needs to be opened, and Home Assistant's own sign-in, MFA and user permissions apply to every request.
 
-Open the dashboard from **Home Tunnel** in the sidebar, or **Settings → Apps → Home Tunnel → Open web UI**. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**. On a wide screen the Overview, Security and Settings tabs lay their cards out in two columns; a phone keeps a single column. Each page shows only the essentials — a small **?** next to a setting reveals the longer explanation (hover on a computer, tap on a phone).
+The **Home Tunnel integration** is required: its panel is the only dashboard, and this app has no web page of its own (see [Install the dashboard](#install-the-dashboard)). Once the integration is set up, open **Home Tunnel** in the sidebar. It has four tabs: **Overview**, **Activity**, **Security** and **Settings**. On a wide screen the Overview, Security and Settings tabs lay their cards out in two columns; a phone keeps a single column. Each page shows only the essentials — a small **?** next to a setting reveals the longer explanation (hover on a computer, tap on a phone).
+
+## Install the dashboard
+
+1. On this app's **Configuration** tab, set `metrics_token` to 64 lowercase hexadecimal characters, for example the output of `openssl rand -hex 32`. Save and start (or restart) the app. Treat the token like a password. (Or leave it empty and [use the generated token](#using-the-generated-token).)
+2. In HACS, add `https://github.com/amartins14/HA-Home-Tunnel` as a custom repository with the category *Integration*, install **Home Tunnel**, and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Home Tunnel**. Enter this app's hostname (on the **Info** tab), port `8100`, and the same token.
+
+**Home Tunnel** then appears in the sidebar for administrators. If you change the token later, update the integration with **Reconfigure** on its entry.
+
+### Using the generated token
+
+If `metrics_token` is empty, the app generates a token on first start and keeps it in its private data, in `/data/state/metrics-token.txt`. Home Assistant doesn't show this file, so setting your own token is easier. To copy the generated one, you need access to Docker on the Home Assistant host (for example the **Advanced SSH & Web Terminal** app with **Protection mode** off). With the app running:
+
+```sh
+docker exec "$(docker ps -qf name=home_tunnel)" cat /data/state/metrics-token.txt
+```
+
+Enter the 64 characters it prints in the integration, and turn Protection mode back on. If you have a `metrics-token.txt` in this app's configuration folder (older installs), the app uses that token instead, so enter that one.
 
 ## First-time setup
 
-You need the relay files on your IIS site first. Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and copy its contents to the site root. The [relay deployment guide](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md) covers the IIS settings.
+You need the relay files on your IIS site first. Download `home-tunnel-relay-<version>.zip` from the [latest release](https://github.com/amartins14/HA-Home-Tunnel/releases/latest) and extract it into the site root, then copy `web.config.example` to `web.config`. The [relay deployment guide](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md) covers the IIS settings.
 
 Then open the dashboard. Until it is paired, **Overview** shows three steps:
 
 1. **Create a setup code.** The app makes a one-time code and keeps it. The relay only ever gets its hash.
-2. **Add its hash to the relay.** Copy the `web.config` line shown and replace the empty `HaTunnelBootstrapCodeHash` line in the relay's `web.config`, using your host's file manager or FTP. Treat that line as a password.
+2. **Add its hash to the relay.** Copy the `web.config` line shown and set the empty `HaTunnelBootstrapCodeHash` line in the relay's `web.config` (the copy of `web.config.example`), using your host's file manager or FTP. Treat that line as a password.
 3. **Connect to the relay.** Enter the relay's public address, such as `https://tunnel.example.com`, with no path, and choose **Pair**.
 
 The app and relay prove to each other that they know the code, without sending it, and agree a permanent connector key. Pairing retries until it works or the code expires after 24 hours. If the relay rejects the hash, check the `web.config` line and the address.
+
+Once pairing has finished and the connector shows **Connected**, blank the `HaTunnelBootstrapCodeHash` value in the relay's `web.config` again. The relay restarts and the connector reconnects on its own. From relay 0.5.7 a used hash can never pair again, so pairing again later needs a new setup code.
 
 When the connector shows **Connected**, turn on **Forwarding**. Then sign in from a phone on mobile data to check it works.
 
@@ -67,7 +87,7 @@ Don't use Home Assistant's own `ip_ban_enabled` for this: behind the tunnel ever
 
 ### Relay
 
-The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by copying its new `App_Code` files to IIS.
+The paired address, the relay's response time, its HTTPS certificate (checked every 6 hours), the relay and app versions, and whether a newer relay is out, with links to the release notes and update guide. Home Assistant updates the app; you update the relay by hand, following the update guide (it keeps your `web.config`).
 
 ### Notifications
 
@@ -98,12 +118,12 @@ Rotation, unpairing and blocking need relay 0.5.0 or newer. The dashboard says s
 
 ## App options
 
-Set these on the app's **Configuration** tab. Most installs never need to.
+Set these on the app's **Configuration** tab. Apart from `metrics_token`, most installs never need to change them.
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `homeassistant_url` | `http://homeassistant:8123` | The only Home Assistant address the connector may reach. Origin only: no path or credentials. Changing it restarts the connector. |
-| `metrics_token` | empty | A 64-character hex key for the optional Home Tunnel integration. Leave empty unless you use the integration; the dashboard makes its own private key. |
+| `metrics_token` | empty | A 64-character lowercase hex key that the Home Tunnel integration presents to reach this app. **The dashboard needs it.** If it is empty the app generates one, which you have to [copy out yourself](#using-the-generated-token). |
 | `forward_client_ip` | `false` | Tell Home Assistant each visitor's real address (see below). Turn on only after Home Assistant trusts this add-on network as a proxy (see below). |
 | `geolocation_lookup` | `false` | The starting value of *Show city names* (ipapi.co lookups). Countries don't depend on it. Changing this option later overrides the dashboard setting. |
 | `websocket_limit_mb` | `8` | Largest single WebSocket message the tunnel passes (1–8 MB). Big frontend replies, such as the add-on store catalogue, need headroom here; lower it only to cap memory use. |
@@ -153,9 +173,11 @@ Check: sign in from outside your network; the new session's address should be yo
 never from a header, so it can't be faked by a visitor. Trusting the whole add-on network also
 trusts the other add-ons on it to claim an address, so run only add-ons you trust.
 
-## Optional integration
+## Sensors
 
-The **Home Tunnel** integration in the same GitHub repository adds sensors for status, traffic, latency, reconnects and the security review. Install it through HACS as a custom repository, set `metrics_token` here, then add the integration with this app's hostname, port `8100` and the token. The dashboard works without it.
+The required integration also adds sensors for status, traffic, latency, reconnects and the security review, for use in automations and cards.
+
+Only one Home Tunnel integration entry can be added. **Reconfigure** on that entry changes the token; to change the hostname or port, delete the entry and add the integration again.
 
 ## What is stored
 
@@ -173,7 +195,7 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 ## Troubleshooting
 
 - **Connector offline:** check the relay address opens in a browser, the IIS site has WebSockets on, and its app pool can write to `App_Data`.
-- **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code. Paste it again, or make a new code.
+- **Pairing stuck with "rejected the setup code hash":** the `web.config` line doesn't match the current code, the relay is still paired, or (relay 0.5.7 and newer) that hash already completed an earlier pairing. Paste the line again, or make a new code.
 - **Public check failing:** the relay answers, but requests aren't coming back through this tunnel. Usually a proxy or CDN in front of IIS, or a second relay worker. The app reconnects on its own.
 - **An app's web UI doesn't load through the tunnel:** check **Activity → Refused**. Home Assistant's own WebSocket and any WebSocket inside an app web UI are allowed (relay 0.5.1 or newer; older relays only allow Zigbee2MQTT's). Everything else is refused; these rules are fixed in the relay and app.
 - **A data-heavy page (like the add-on store) shows "Connection lost":** update to app 0.7.9 and relay 0.5.4. Older versions cut off WebSocket messages over 1 MB, and the catalogue reply is several MB.
@@ -186,4 +208,4 @@ Uninstalling the app or removing its data deletes all of this and unpairs it on 
 - The relay runs on IIS with ASP.NET Framework 4.8 only.
 - The relay host sees traffic after TLS ends there; run it somewhere you trust.
 - Caller addresses are what IIS sees. A proxy in front of IIS makes every caller look like the proxy.
-- Port 8100 is a private metrics port on the app network. Never publish it.
+- Ports 8099 (management API) and 8100 (metrics) are private to the app network. Never publish them.

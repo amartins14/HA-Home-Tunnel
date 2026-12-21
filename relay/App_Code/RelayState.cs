@@ -20,6 +20,10 @@ public sealed class RelayStateData
     public string pending_bootstrap_fingerprint { get; set; }
     // A rotated connector key, issued but not yet confirmed by the app. Both keys work until it is.
     public string pending_key_hash { get; set; }
+    // SHA-256 fingerprints of bootstrap hashes that completed a pairing, or that were configured when
+    // a pairing finalized by an older relay was unpaired. They are never accepted again and survive
+    // unpair, so re-pairing needs a freshly generated setup code. The hash itself is never stored.
+    public List<string> consumed_bootstrap_fingerprints { get; set; }
 }
 
 public static class RelayState
@@ -27,11 +31,16 @@ public static class RelayState
     static readonly object Gate = new object();
     static readonly Dictionary<string, Queue<DateTime>> Limits = new Dictionary<string, Queue<DateTime>>();
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8192 };
+    // Enough history for many re-pairings while keeping the state file well below its 8 KiB cap.
+    internal const int ConsumedLimit = 16;
+    // Test seams; production reads App_Data and web.config.
+    internal static string DataDirectoryOverride;
+    internal static Func<string> BootstrapSetting = () => System.Configuration.ConfigurationManager.AppSettings["HaTunnelBootstrapCodeHash"];
 
     static string FilePath
     {
         get {
-            string root = HostingEnvironment.MapPath("~/App_Data");
+            string root = DataDirectoryOverride ?? HostingEnvironment.MapPath("~/App_Data");
             if (String.IsNullOrEmpty(root)) throw new InvalidOperationException("Relay data path unavailable");
             Directory.CreateDirectory(root);
             return Path.Combine(root, "home-tunnel-state.json");
@@ -85,7 +94,7 @@ public static class RelayState
 
     static byte[] BootstrapKey()
     {
-        string value = System.Configuration.ConfigurationManager.AppSettings["HaTunnelBootstrapCodeHash"];
+        string value = BootstrapSetting();
         if (!ValidHex(value)) return null;
         byte[] bytes = new byte[32];
         for (int i = 0; i < bytes.Length; i++) bytes[i] = Convert.ToByte(value.Substring(i * 2, 2), 16);
@@ -105,6 +114,25 @@ public static class RelayState
     static string Fingerprint(byte[] value)
     {
         using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(value)).Replace("-", "").ToLowerInvariant();
+    }
+
+    static bool Consumed(RelayStateData state, byte[] key)
+    {
+        if (state.consumed_bootstrap_fingerprints == null) return false;
+        string fingerprint = Fingerprint(key);
+        bool found = false;
+        foreach (var item in state.consumed_bootstrap_fingerprints) found |= FixedEquals(item, fingerprint);
+        return found;
+    }
+
+    static void Consume(RelayStateData state, string fingerprint)
+    {
+        if (!ValidHex(fingerprint)) return;
+        var list = state.consumed_bootstrap_fingerprints ?? new List<string>();
+        list.RemoveAll(item => !ValidHex(item) || FixedEquals(item, fingerprint));
+        list.Add(fingerprint);
+        while (list.Count > ConsumedLimit) list.RemoveAt(0);
+        state.consumed_bootstrap_fingerprints = list;
     }
 
     static string Hmac(byte[] key, string purpose, string origin, string clientNonce, string serverNonce, string value = "")
@@ -227,12 +255,21 @@ public static class RelayState
     }
 
     // Forget the pairing so the relay accepts a new setup code. Forwarding stops at once.
+    // Consumed bootstrap fingerprints are kept, so the setup code that made this pairing can't
+    // make another one: re-pairing needs a freshly generated code.
     public static bool Reset(string key)
     {
         lock (Gate) {
             var state = Read();
             if (!ActiveKey(state, key)) return false;
-            Write(new RelayStateData());
+            var next = new RelayStateData { consumed_bootstrap_fingerprints = state.consumed_bootstrap_fingerprints };
+            // A pairing finalized by a relay older than 0.5.7 recorded no fingerprint. The hash that
+            // made it is most likely still configured, so retire whatever valid hash is there now.
+            if (next.consumed_bootstrap_fingerprints == null || next.consumed_bootstrap_fingerprints.Count == 0) {
+                byte[] configured = BootstrapKey();
+                if (configured != null) Consume(next, Fingerprint(configured));
+            }
+            Write(next);
             return true;
         }
     }
@@ -253,10 +290,11 @@ public static class RelayState
         if (!ValidHex(clientNonce) || !CanonicalOrigin(origin, requestOrigin, out canonical)) return false;
         lock (Gate) {
             var state = Read();
+            // A finalized pairing is never replaced through a bootstrap code; unpair it first.
+            if (state.pairing_finalized) return false;
             byte[] key = BootstrapKey();
-            if (key == null) return false;
+            if (key == null || Consumed(state, key)) return false;
             if (!String.IsNullOrEmpty(state.active_key_hash)) {
-                if (state.pairing_finalized) return false;
                 if (ChallengeLive(state)) {
                     if (FixedEquals(state.pending_bootstrap_fingerprint, Fingerprint(key))) {
                         if (!FixedEquals(state.pending_client_nonce, clientNonce)
@@ -296,7 +334,7 @@ public static class RelayState
                 || !FixedEquals(state.pending_server_nonce, serverNonce)
                 || !String.Equals(state.pending_origin, canonical, StringComparison.OrdinalIgnoreCase))) return null;
             byte[] key = BootstrapKey();
-            if (key == null) return null;
+            if (key == null || Consumed(state, key)) return null;
             if (!FixedEquals(Hmac(key, "server", canonical, clientNonce, serverNonce), suppliedServerProof)) return null;
             string expected = Hmac(key, "client", canonical, clientNonce, serverNonce);
             if (!FixedEquals(expected, clientProof)) return null;
@@ -325,6 +363,9 @@ public static class RelayState
         lock (Gate) {
             var state = Read();
             if (String.IsNullOrEmpty(state.active_key_hash) || !FixedEquals(state.active_key_hash, Hash(key))) return false;
+            // Record the setup code that made this pairing as used, in the same write that clears
+            // the pending fields. A retried finalize has no pending fingerprint and keeps the record.
+            Consume(state, state.pending_bootstrap_fingerprint);
             state.pairing_finalized = true;
             state.pending_client_nonce = null;
             state.pending_server_nonce = null;

@@ -2,6 +2,55 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.9.0
+
+Home Tunnel app 0.9.0, with integration 0.5.0. The IIS relay is unchanged at 0.5.8.
+
+- **Integration 0.5.0: only one Home Tunnel entry can be added.** The dashboard always used just one entry, so a second one was misleading. Adding the integration again now stops with Home Assistant's "Already configured" message and leaves your entry as it is. If you already have more than one, none is removed for you; delete the extra ones under **Settings → Devices & services**. The app itself behaves as before.
+
+## 0.8.6
+
+Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. Update the relay by hand on the IIS host to get this fix by following [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay), which keeps your `web.config` and `App_Data`; the app itself behaves as before.
+
+- Fix: a Home Assistant page that opens a live connection (a WebSocket) can no longer break the whole tunnel because of an odd visitor address. The relay used to pass the visitor's address along as-is, and if it was ever not a valid IP address the app rejected the message and dropped the tunnel for everyone. The relay now checks the address the same way it does for normal requests and leaves it out when it isn't valid.
+
+## 0.8.5
+
+Home Tunnel app 0.8.5. The IIS relay (0.5.7) and the integration (0.4.2) are unchanged.
+
+- 2026-12-21: The relay ZIP now contains `web.config.example` instead of `web.config`, so extracting an update over a working relay no longer overwrites your settings or setup-code hash. On a first install, copy `web.config.example` to `web.config` and then set `HaTunnelBootstrapCodeHash`. To update, follow [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): replace `App_Code`, the `.ashx` files and `robots.txt`, keep your `web.config` and `App_Data`, and merge any new settings from `web.config.example`.
+
+## 0.8.4
+
+Home Tunnel app 0.8.4, with integration 0.4.2. The IIS relay is unchanged at 0.5.7.
+
+- **Privacy: integration 0.4.2.** Downloaded diagnostics no longer include the app's hostname, caller IP addresses, sign-in details, lockdown candidates, country denial records or device labels. The metrics token stays redacted, and totals such as request counts and denials per country are still included. A diagnostics file downloaded with an earlier version may contain these details, so check it before sharing it.
+
+## 0.8.3
+
+Home Tunnel app 0.8.3, with integration 0.4.1. The IIS relay is unchanged at 0.5.7.
+
+- The documentation and the integration's setup forms now say that the Home Tunnel integration is required and is the only dashboard, and explain how to set `metrics_token` or copy the generated one. No behaviour changes.
+
+## 0.8.2
+
+Home Tunnel app 0.8.2, with relay 0.5.7. The integration is unchanged at 0.4.0. Update the relay by hand on the IIS host to get this fix; the app itself behaves as before.
+
+- **Security: relay 0.5.7.** A setup code can pair the relay only once. A paired relay now refuses every new pairing attempt, whatever hash sits in `web.config`. When pairing finishes, the relay records a fingerprint of the setup hash it used (never the hash itself) and keeps that record across an unpair and IIS restarts. To pair again after unpairing, you need a newly generated setup code. Before this, anyone who could read `web.config` could use the old hash to pair their own connector after an unpair. A relay paired before 0.5.7 keeps working after the update. When you unpair it, it retires whatever setup hash is in `web.config` at that moment. The relay deployment guide now explains how to blank `HaTunnelBootstrapCodeHash` once pairing finishes, and how to update or roll back without bringing back an old hash. The app already generates a fresh code each time.
+
+## 0.8.1
+
+- make the supervisor-token test portable across platforms.
+
+## 0.8.0
+
+Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5.6, so there is nothing to update on the relay host.
+
+- **Install both parts.** The app runs the tunnel; the **Home Tunnel integration** (from this repository, through HACS) is the dashboard. Set `metrics_token` in the app's Configuration tab and use the same token when you add the integration. The README and the app's Documentation tab walk through it.
+- **Security: the app's management API now accepts only the token.** Port 8099 used to also trust requests from the Supervisor's address; it now refuses anything without the `metrics_token`, and the leftover setup page from before 0.7.20 is removed. If your dashboard stops loading after updating, check that the integration has the same token as the app (use **Reconfigure** on the integration).
+- Integration 0.4.0: the dashboard's **Overview** gets back what the old add-on page had: the 24-hour uptime strip, the latest block (select it to open **Security**), traffic charts over 1, 6 or 24 hours with a CSV export (select a number to chart it), and the timeline of sign-ins, blocks and outages.
+- Integration 0.4.0, fix: the setup and reconfigure forms show their labels and error messages again (it now ships `translations/en.json`).
+
 ## 0.7.24
 
 - "New sign-in" alerts now mean a new login, not a new network. They used to fire whenever a signed-in connection came from an address that had never signed in before, so a phone moving between Wi-Fi and mobile data, or to another Wi-Fi, set it off every time. The connector now notices Home Assistant's own login screen completing through the tunnel and alerts only then. An app or browser that is already signed in just renews its session from wherever it is and never triggers it. The alert says what signed in (a Home Assistant app for iOS, Android or macOS, or a web browser), which kind of device, and from which address. Only HA's public app identifier and the outcome of each login step are read; usernames, passwords, MFA codes and the code HA hands back are never looked at or stored. The first run after updating starts fresh, so there's no burst of old alerts. Matching Home Tunnel integration 0.3.2 updates the alert's description in the panel.
