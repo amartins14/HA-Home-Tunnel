@@ -167,5 +167,155 @@ public static class RelayTests
         int endlessFrames=(RelayPolicy.ResponseLimit/RelayPolicy.HttpChunkLimit)+64; // past the old 64 MB total cap
         for(int i=0;i<endlessFrames;i++){live.StreamMessage(new Dictionary<string,object>{{"type","http_chunk"},{"sequence",i},{"body",payload}});await live.Next(CancellationToken.None);}
         Check(live.Sequence==endlessFrames,"endless live stream is not cut off at the response-size cap");
+        PairingChecks();
     }
+
+    // Synthetic pairing fixtures: random setup codes, a throwaway App_Data folder, and the app's side
+    // of the HMAC exchange (service.py pair_proof) reimplemented here.
+    const string PairOrigin = "https://tunnel.example.test";
+    static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
+    static string Sha(string value) { using (var sha = System.Security.Cryptography.SHA256.Create()) return Hex(sha.ComputeHash(Encoding.ASCII.GetBytes(value))); }
+    static byte[] Bytes(string hex) { var b = new byte[hex.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16); return b; }
+    static string NewCode() { var b = new byte[32]; using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(b); return Hex(b); }
+    static string Proof(string codeHash, string purpose, string clientNonce, string serverNonce, string value = "")
+    {
+        string message = "home-tunnel-pair-v1\n" + purpose + "\n" + PairOrigin + "\n" + clientNonce + "\n" + serverNonce + "\n" + value;
+        using (var hmac = new System.Security.Cryptography.HMACSHA256(Bytes(codeHash))) return Hex(hmac.ComputeHash(Encoding.UTF8.GetBytes(message)));
+    }
+    sealed class Attempt { public string ClientNonce, ServerNonce, ServerProof; public bool Challenged; }
+    static Attempt Challenge(string codeHash, string clientNonce = null)
+    {
+        var a = new Attempt { ClientNonce = clientNonce ?? NewCode() };
+        a.Challenged = RelayState.StartPair(a.ClientNonce, PairOrigin, PairOrigin, out a.ServerNonce, out a.ServerProof);
+        return a;
+    }
+    static string Claim(string codeHash, Attempt a)
+    {
+        string issued;
+        string token = RelayState.ClaimPair(a.ClientNonce, a.ServerNonce, PairOrigin, PairOrigin, a.ServerProof, Proof(codeHash, "client", a.ClientNonce, a.ServerNonce), out issued);
+        if (token != null && issued != Proof(codeHash, "issued", a.ClientNonce, a.ServerNonce, token)) throw new Exception("issued proof mismatch");
+        return token;
+    }
+    // Forge a claim for a hash without a relay challenge, as someone who read web.config could.
+    static string ForgedClaim(string codeHash)
+    {
+        string clientNonce = NewCode();
+        long seconds = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        string serverNonce = seconds.ToString("x16") + NewCode().Substring(0, 48);
+        string issued;
+        return RelayState.ClaimPair(clientNonce, serverNonce, PairOrigin, PairOrigin, Proof(codeHash, "server", clientNonce, serverNonce), Proof(codeHash, "client", clientNonce, serverNonce), out issued);
+    }
+    static string StateText(string dir) { return File.ReadAllText(Path.Combine(dir, "home-tunnel-state.json")); }
+    static void WriteState(string dir, string json) { File.WriteAllText(Path.Combine(dir, "home-tunnel-state.json"), json, new UTF8Encoding(false)); }
+
+    static void PairingChecks()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "relay-pairing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        RelayState.DataDirectoryOverride = dir;
+        string configured = null;
+        RelayState.BootstrapSetting = () => configured;
+        try {
+            string codeA = NewCode(), hashA = Sha(codeA);
+            string codeB = NewCode(), hashB = Sha(codeB);
+            string codeC = NewCode(), hashC = Sha(codeC);
+
+            Check(!Challenge(hashA).Challenged, "challenge refused while no bootstrap hash is configured");
+            configured = hashA;
+
+            // Pre-finalization retries.
+            var a = Challenge(hashA);
+            Check(a.Challenged && a.ServerProof == Proof(hashA, "server", a.ClientNonce, a.ServerNonce), "fresh hash challenge proves the relay knows it");
+            string tokenA = Claim(hashA, a);
+            Check(tokenA != null && RelayState.IsPaired && !RelayState.ForwardingEnabled, "fresh hash claim pairs with forwarding off");
+            Check(Claim(hashA, a) == tokenA, "lost claim response can be retried before finalization");
+            var retry = Challenge(hashA, a.ClientNonce);
+            Check(retry.Challenged && retry.ServerNonce == a.ServerNonce, "retried challenge before finalization returns the same pending challenge");
+            Check(!StateText(dir).Contains(hashA), "state never stores the bootstrap hash itself");
+            Check(!RelayState.KeyAllowed(tokenA), "connector key unusable until finalized");
+
+            // Finalization records the claim's fingerprint atomically.
+            Check(RelayState.Finalize(tokenA) && RelayState.KeyAllowed(tokenA), "finalize accepts the claimed key");
+            string finalized = StateText(dir);
+            Check(finalized.Contains("\"pending_bootstrap_fingerprint\":null") && finalized.Contains(Sha256Hex(Bytes(hashA))), "finalize moves the claim fingerprint into the consumed list");
+            Check(RelayState.Finalize(tokenA) && StateText(dir).Contains(Sha256Hex(Bytes(hashA))), "retried finalize keeps the consumed fingerprint");
+
+            // Finalized state refuses challenge and claim for any hash.
+            Check(!Challenge(hashA).Challenged && ForgedClaim(hashA) == null, "finalized relay refuses challenge and claim with the configured hash");
+            configured = hashB;
+            Check(!Challenge(hashB).Challenged && ForgedClaim(hashB) == null, "finalized relay refuses challenge and claim even with a different hash");
+            configured = hashA;
+            Check(RelayState.KeyAllowed(tokenA), "refused pairing attempts leave the active connector untouched");
+
+            // Rotation keeps the consumed record.
+            string rotated = RelayState.Rotate(tokenA);
+            Check(rotated != null && RelayState.ConfirmRotation(rotated) && RelayState.KeyAllowed(rotated) && !RelayState.KeyAllowed(tokenA), "connector key rotation still works");
+            Check(StateText(dir).Contains(Sha256Hex(Bytes(hashA))), "rotation preserves the consumed fingerprint");
+            Check(!RelayState.Reset(tokenA), "unpair requires the active key");
+
+            // Unpair, then reload from disk as after an IIS restart.
+            Check(RelayState.Reset(rotated), "authenticated unpair succeeds");
+            Check(!RelayState.IsPaired && !RelayState.ForwardingEnabled && RelayState.Origin == "" && !RelayState.KeyAllowed(rotated), "unpair clears credentials and forwarding");
+            var reloaded = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<RelayStateData>(StateText(dir));
+            Check(reloaded.consumed_bootstrap_fingerprints != null && reloaded.consumed_bootstrap_fingerprints.Count == 1 && reloaded.active_key_hash == null
+                && !reloaded.pairing_finalized && reloaded.pending_bootstrap_fingerprint == null, "consumed fingerprint persists on disk after unpair");
+            Check(!Challenge(hashA).Challenged && ForgedClaim(hashA) == null, "consumed hash refused for challenge and claim after unpair");
+
+            // A fresh code re-pairs with forwarding off.
+            configured = hashB;
+            var b = Challenge(hashB);
+            string tokenB = b.Challenged ? Claim(hashB, b) : null;
+            Check(tokenB != null && RelayState.Finalize(tokenB) && RelayState.KeyAllowed(tokenB) && !RelayState.ForwardingEnabled, "fresh setup code re-pairs after unpair with forwarding off");
+            Check(StateText(dir).Contains(Sha256Hex(Bytes(hashA))) && StateText(dir).Contains(Sha256Hex(Bytes(hashB))), "both consumed fingerprints are kept");
+            Check(RelayState.Reset(tokenB), "second unpair succeeds");
+            configured = hashA;
+            Check(!Challenge(hashA).Challenged && ForgedClaim(hashA) == null, "older consumed hash stays refused after a later pairing");
+            configured = hashB;
+            Check(!Challenge(hashB).Challenged && ForgedClaim(hashB) == null, "latest consumed hash refused after unpair");
+
+            // Legacy upgrade: finalized by an older relay, with no fingerprint recorded.
+            string legacyKey = NewCode();
+            string legacy = "{\"origin\":\"" + PairOrigin + "\",\"active_key_hash\":\"" + Sha(legacyKey) + "\",\"forwarding_enabled\":true,\"pairing_finalized\":true,"
+                + "\"pending_client_nonce\":null,\"pending_server_nonce\":null,\"pending_origin\":null,\"pending_expires_utc\":null,\"pending_bootstrap_fingerprint\":null,\"pending_key_hash\":null}";
+            WriteState(dir, legacy);
+            configured = hashC;
+            Check(RelayState.KeyAllowed(legacyKey) && RelayState.ForwardingEnabled && RelayState.Origin == PairOrigin, "legacy finalized state keeps its connector and forwarding after upgrade");
+            Check(!Challenge(hashC).Challenged && ForgedClaim(hashC) == null, "legacy finalized state refuses challenge and claim");
+            Check(RelayState.Finalize(legacyKey) && !StateText(dir).Contains("consumed_bootstrap_fingerprints\":["), "legacy finalize retry records nothing it cannot know");
+            Check(RelayState.Reset(legacyKey), "legacy unpair succeeds");
+            Check(!Challenge(hashC).Challenged && ForgedClaim(hashC) == null, "legacy unpair retires the configured hash");
+            string codeD = NewCode(), hashD = Sha(codeD);
+            configured = hashD;
+            var d = Challenge(hashD);
+            string tokenD = d.Challenged ? Claim(hashD, d) : null;
+            Check(tokenD != null && RelayState.Finalize(tokenD) && !RelayState.ForwardingEnabled, "fresh code pairs after a legacy unpair");
+            WriteState(dir, legacy);
+            configured = "";
+            Check(RelayState.Reset(legacyKey) && !StateText(dir).Contains("consumed_bootstrap_fingerprints\":["), "legacy unpair with a blank hash records nothing");
+
+            // A pairing claimed by the old relay but not yet finalized finishes after the upgrade.
+            string pendingNonce = NewCode(), pendingServer = NewCode();
+            string pendingToken = NewCode();
+            WriteState(dir, "{\"origin\":\"" + PairOrigin + "\",\"active_key_hash\":\"" + Sha(pendingToken) + "\",\"forwarding_enabled\":false,\"pairing_finalized\":false,"
+                + "\"pending_client_nonce\":\"" + pendingNonce + "\",\"pending_server_nonce\":\"" + pendingServer + "\",\"pending_origin\":\"" + PairOrigin + "\",\"pending_expires_utc\":\""
+                + DateTime.UtcNow.AddMinutes(5).ToString("o") + "\",\"pending_bootstrap_fingerprint\":\"" + Sha256Hex(Bytes(hashC)) + "\",\"pending_key_hash\":null}");
+            Check(RelayState.Finalize(pendingToken) && StateText(dir).Contains(Sha256Hex(Bytes(hashC))), "pending legacy claim finalizes and records its fingerprint");
+
+            // The consumed list is bounded.
+            WriteState(dir, "{}");
+            for (int i = 0; i < RelayState.ConsumedLimit + 4; i++) {
+                string h = Sha(NewCode()); configured = h;
+                var x = Challenge(h); string t = x.Challenged ? Claim(h, x) : null;
+                if (t == null || !RelayState.Finalize(t) || !RelayState.Reset(t)) throw new Exception("repeated pairing failed");
+            }
+            var bounded = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<RelayStateData>(StateText(dir));
+            Check(bounded.consumed_bootstrap_fingerprints.Count == RelayState.ConsumedLimit && new FileInfo(Path.Combine(dir, "home-tunnel-state.json")).Length < 4096, "consumed history is capped well within the state file limit");
+        } finally {
+            RelayState.DataDirectoryOverride = null;
+            RelayState.BootstrapSetting = () => System.Configuration.ConfigurationManager.AppSettings["HaTunnelBootstrapCodeHash"];
+            try { Directory.Delete(dir, true); } catch { }
+        }
+        Console.WriteLine(tests + " checks passed");
+    }
+    static string Sha256Hex(byte[] value) { using (var sha = System.Security.Cryptography.SHA256.Create()) return Hex(sha.ComputeHash(value)); }
 }
