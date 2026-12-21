@@ -15,6 +15,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check the integration versions match
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, sys
+          root = pathlib.Path('custom_components/home_tunnel')
+          manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version']
+          match = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', (root / 'const.py').read_text(encoding='utf-8'), re.M)
+          if not match:
+              sys.exit('Could not read VERSION from custom_components/home_tunnel/const.py')
+          if match.group(1) != manifest:
+              sys.exit(f'Integration version mismatch: manifest.json has {manifest}, const.py VERSION has {match.group(1)}')
+          print(f'Integration version {manifest} matches in manifest.json and const.py')
+          PY
       - name: Install pinned test dependencies
         run: |
           python3 -m venv .venv

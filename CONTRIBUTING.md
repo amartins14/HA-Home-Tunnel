@@ -46,7 +46,10 @@ keys, metrics tokens, cookies, signed URLs, or unredacted logs in a change.
 
 Keep `home-assistant/CHANGELOG.md` current alongside the repository changelog.
 Supervisor reads the file inside the app folder when it shows update notes; a
-root-only changelog is not displayed in the app update dialog.
+root-only changelog is not displayed in the app update dialog. Both release
+workflows fail unless that file has a line reading exactly `## <tag version>`.
+The verification workflow fails if the integration's `manifest.json` version and
+`const.py` `VERSION` differ.
 
 The supported hosting target is currently IIS with classic ASP.NET Framework 4.8
 and URL Rewrite. Pull requests should not imply support for other relay hosts.
