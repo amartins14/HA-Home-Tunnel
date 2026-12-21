@@ -46,6 +46,8 @@ flowchart LR
 
 **Relay name lookups** (`home-assistant/connector/relaydns.py`): both processes reach the relay through one resolver. Every new connection tries a fresh lookup; if it fails or takes longer than 3 seconds, the connection goes to the last address a lookup returned, kept in `/data/state/relay-address.json` (mode 0600) for that host name only. TLS validates the certificate against the relay's host name either way, before the connector key is sent.
 
+**Outages** (`home-assistant/connector/relayfailure.py`): both processes reduce a failed relay request to one fixed word (`lookup`, `connect`, `tls`, `http_<status>` or `other`), so logs and the timeline never carry host names, addresses or exception text. The connector writes that word, when the tunnel went down and the last finished outage to `/data/state/status.json`. The setup service reads it every 15 seconds and is the only writer of the timeline and the offline alert.
+
 The setup service holds the Home Assistant API token (from `homeassistant_api`) for notifications only. `start.sh` hands it the token under a private name; the service removes it from its environment, never passes it to the connector, and marks itself non-dumpable so the connector can't read it from `/proc`.
 
 **Integration** (`custom_components/home_tunnel/`): required. Its panel is the only UI. It registers the admin-only **Home Tunnel** sidebar panel, whose WebSocket commands it proxies to the setup service's API (only an allow-listed set of calls), and polls the metrics endpoint for sensors and binary sensors.

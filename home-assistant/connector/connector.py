@@ -18,6 +18,7 @@ from metrics import Metrics, application
 from audit import AuditLog
 import countryguard
 from relaydns import relay_connector
+from relayfailure import failure_kind, http_failure, label, valid_kind
 from policy import LOCAL, REMOTE, ORIGIN, MAX_HTTP, MAX_RESPONSE, HTTP_CHUNK, MAX_WS, MAX_FRAME, RESPONSE_HEADERS, OPTIONS, ProtocolError, local_url, parse, payload, token_from_file
 
 TOKEN_PATH = Path(os.environ.get("HOME_TUNNEL_TOKEN_FILE", "/data/state/tunnel-token.txt"))
@@ -56,11 +57,70 @@ class Retry:
 
 
 RETRY = Retry()
+OUTAGE_RESUME = 90  # seconds; older status is from before the app was stopped, not from this outage
+
+
+class Outage:
+    """How long the tunnel has been down and why, passed to the setup service in status.json.
+
+    The service looks every 15 s or so, so the last finished outage is reported too: a short one would
+    be missed otherwise. Only an attempt that failed gives an outage a failure kind; a connection that
+    drops and is back at the first retry has none. Times are measured on the monotonic clock, so a
+    clock correction after a start can't look like a long outage."""
+    def __init__(self):
+        self.began, self.failure = time.monotonic(), None  # began is None while connected
+        self.last = None
+        self.reached = False  # whether the current attempt got a working connection
+
+    def resume(self):
+        """Carry on with the outage a restarted connector process was in."""
+        try:
+            saved = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+            now, updated = time.time(), float(saved["updated_at"])
+            if not 0 <= now - updated <= OUTAGE_RESUME:
+                return
+            since = updated
+            if saved["connection"] != "connected":
+                since = min(updated, float(saved.get("offline_since", updated)))
+                self.failure = valid_kind(saved.get("failure"))
+            self.began = time.monotonic() - (now - since)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    def down(self):
+        if self.began is None:
+            self.began, self.failure = time.monotonic(), None
+
+    def failed(self, kind):
+        self.down()
+        self.failure = kind
+
+    def up(self):
+        self.reached = True
+        if self.began is not None and self.failure:
+            self.last = {"since": self.since(), "until": time.time(), "failure": self.failure}
+        self.began = self.failure = None
+
+    def since(self):
+        return time.time() - (time.monotonic() - self.began)
+
+    def status(self):
+        if self.began is None:
+            return {"last_outage": self.last} if self.last else {}
+        return {"offline_since": self.since(), **({"failure": self.failure} if self.failure else {})}
+
+
+OUTAGE = Outage()
 
 
 def write_runtime_status(connection, forwarding_enabled=False, error=None):
+    if connection == "connected":
+        OUTAGE.up()
+    else:
+        OUTAGE.down()
     try:
-        value = {"connection": connection, "forwarding_enabled": bool(forwarding_enabled), "updated_at": time.time()}
+        value = {"connection": connection, "forwarding_enabled": bool(forwarding_enabled), "updated_at": time.time(),
+                 **OUTAGE.status()}
         if error:
             value["error"] = error
         temporary = STATUS_PATH.with_suffix(".tmp")
@@ -186,6 +246,7 @@ class Connector:
         self.frames_in = self.frames_out = self.bytes_in = self.bytes_out = 0
         self.probe_path = None
         self.probe_seen = False
+        self.check_failure = None
 
     async def send(self, message):
         async with asyncio.timeout(10):
@@ -404,16 +465,23 @@ class Connector:
         # IIS worker (or a cache) cannot validate a stranded WebSocket connection.
         self.probe_path = "/?amdeploy_probe=" + secrets.token_hex(16)
         self.probe_seen = False
+        self.check_failure = None
         try:
             async with session.get(ORIGIN + self.probe_path, ssl=TLS, allow_redirects=False,
                                    headers={"Cache-Control": "no-cache, no-store", "Accept-Encoding": "identity"}) as response:
                 await bounded_read(response.content, 65536)
-                return response.status == 200 and self.probe_seen
+                if response.status != 200:
+                    self.check_failure = http_failure(response.status)
+                elif not self.probe_seen:
+                    self.check_failure = "other"  # something else answered for this address
+                return self.check_failure is None
         except aiohttp.ClientConnectorDNSError:
             # No fresh lookup and no remembered address: the check never left the house, so it says
             # nothing about this tunnel. Dropping it would lose a connection we could not remake.
+            self.check_failure = "lookup"
             return None
-        except (aiohttp.ClientError, TimeoutError, ProtocolError):
+        except (aiohttp.ClientError, TimeoutError, ProtocolError) as error:
+            self.check_failure = failure_kind(error)
             return False
         finally:
             self.probe_path = None
@@ -438,7 +506,7 @@ class Connector:
                         else:
                             METRICS.public_checked(healthy)
                         if healthy is False:
-                            LOG.warning("Public tunnel check failed (%s/%s)", METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
+                            LOG.warning("Public tunnel check failed (%s, %s/%s)", label(self.check_failure), METRICS.public_check_failures, PUBLIC_CHECK_FAILURES)
                         if METRICS.public_check_failures >= PUBLIC_CHECK_FAILURES:
                             METRICS.automatic_reconnects += 1
                             if AUDIT is not None:
@@ -514,6 +582,7 @@ async def main():
         await runner.setup()
         await web.TCPSite(runner, "0.0.0.0", 8100).start()
         LOG.info("Read-only metrics endpoint ready on the app network")
+    OUTAGE.resume()
     try:
         await reconnect()
     finally:
@@ -524,10 +593,16 @@ async def main():
 async def reconnect():
     RETRY.reset()
     while True:
+        OUTAGE.reached, failure = False, "other"
         try:
             await connect()
+            LOG.warning("Tunnel closed; reconnecting")
         except Exception as error:
-            LOG.warning("Tunnel unavailable (%s); retrying", type(error).__name__)
+            failure = failure_kind(error)
+            LOG.warning("Tunnel unavailable (%s, %s); retrying", label(failure), type(error).__name__)
+        if not OUTAGE.reached:
+            OUTAGE.failed(failure)
+            write_runtime_status("disconnected")
         await asyncio.sleep(RETRY.next() + random.uniform(0, 1))
 
 async def run_until_stopped():

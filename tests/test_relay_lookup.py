@@ -116,7 +116,8 @@ async def until(condition, timeout=10):
             await asyncio.sleep(0.01)
 
 
-class RelayLookupTests(unittest.IsolatedAsyncioTestCase):
+class RelayTestCase(unittest.IsolatedAsyncioTestCase):
+    """The stand-in relay and the patches around it; other test files build on this too."""
     @classmethod
     def setUpClass(cls):
         cls.certificates = tempfile.TemporaryDirectory()
@@ -198,8 +199,10 @@ class RelayLookupTests(unittest.IsolatedAsyncioTestCase):
         """A new process: nothing in memory, only the private state file."""
         self.use(patch.object(relaydns, "RESOLVER", relaydns.RelayResolver()))
 
+
+class RelayLookupTests(RelayTestCase):
     async def test_without_a_remembered_address_a_failed_lookup_drops_a_working_tunnel(self):
-        """The behaviour before 0.9.4, kept as a reproduction: a plain resolver, and a check that
+        """The behaviour before 0.10.0, kept as a reproduction: a plain resolver, and a check that
         counts a failed lookup like any other failure."""
         await self.start_relay()
 

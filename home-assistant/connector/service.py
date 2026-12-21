@@ -22,6 +22,7 @@ from aiohttp import web
 import countrydb
 import policy
 import relaydns
+import relayfailure
 
 STATE = Path("/data/state")
 PAIRING = STATE / "pairing.json"
@@ -841,7 +842,33 @@ async def begin_pairing(request):
     return web.json_response({"pairing_pending": True}, headers={"Cache-Control": "no-store"})
 
 
+RELAY_FAILURES = {}  # action -> failure kind of its latest request
+
+
+def note_relay_result(action, kind):
+    """Log a kind of failure once per action, not on every retry, and when it works again."""
+    previous = RELAY_FAILURES.get(action)
+    if kind == previous:
+        return
+    if kind:
+        RELAY_FAILURES[action] = kind
+        LOG.warning("Relay request %s failed (%s)", action, relayfailure.label(kind))
+    else:
+        del RELAY_FAILURES[action]
+        LOG.info("Relay request %s works again", action)
+
+
 async def relay_request(connection, action, payload=None, authenticate=True, token=None):
+    try:
+        status_code, body = await send_relay_request(connection, action, payload, authenticate, token)
+    except Exception as error:
+        note_relay_result(action, relayfailure.failure_kind(error))
+        raise
+    note_relay_result(action, None if status_code == 200 else relayfailure.http_failure(status_code))
+    return status_code, body
+
+
+async def send_relay_request(connection, action, payload, authenticate, token):
     public_url = connection.get("public_url")
     if token is None:
         token = TOKEN.read_text(encoding="ascii").strip() if authenticate and TOKEN.exists() else None
@@ -962,7 +989,7 @@ async def pair_worker():
                 LOG.warning("Pairing rejected: %s", error)
                 await asyncio.sleep(60)
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError) as error:
-                LOG.warning("Waiting for relay pairing (%s)", type(error).__name__)
+                LOG.warning("Waiting for relay pairing (%s, %s)", relayfailure.label(relayfailure.failure_kind(error)), type(error).__name__)
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(30, retry_delay * 2)
         else:
@@ -1074,9 +1101,9 @@ async def ha_api(method, path, payload=None):
             return json.loads(raw) if raw else None
 
 
-async def notify(event, title, message, target=None, kind=None):
+async def notify(event, title, message, target=None, kind=None, log=True):
     """Log the event, then send it to every place that wants it. Never raises. True if any send worked."""
-    if event != "test":
+    if event != "test" and log:
         log_event(kind or event, title, message)
     if target is not None:  # a single place, used by the test button
         places = [target] if target else []
@@ -1355,6 +1382,7 @@ def log_event(kind, title, detail="", now=None):
     """Remember what happened, newest first, for the dashboard's timeline. Never raises."""
     rows = read_events()
     rows.insert(0, {"at": time.time() if now is None else now, "kind": kind, "title": str(title)[:120], "detail": str(detail)[:300]})
+    rows.sort(key=lambda row: row["at"], reverse=True)  # an outage is logged a little after it began
     try:
         save_json(EVENTS, rows[:EVENT_LIMIT])
     except OSError:
@@ -1492,23 +1520,90 @@ def connector_offline_for(now=None):
     live = read_json(STATUS) or {}
     if live.get("connection") == "connected" and now - live.get("updated_at", 0) < 20:
         return 0
-    return now - (live.get("updated_at") or now)
+    # Every retry updates the status, so count from when the tunnel went down. Without that time (the
+    # connector hung or never started), count from the last update.
+    since = live.get("offline_since") if live.get("connection") in ("connecting", "disconnected") else None
+    return max(0, now - (valid_time(since) or live.get("updated_at") or now))
+
+
+def valid_time(value):
+    return value if type(value) in (int, float) and 0 < value < float("inf") else None
+
+
+def duration(seconds):
+    minutes = round(seconds / 60)
+    if seconds < 60:
+        count, unit = max(1, round(seconds)), "second"
+    elif minutes < 120:
+        count, unit = minutes, "minute"
+    else:
+        count, unit = round(seconds / 3600), "hour"
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+OFFLINE_TITLE, ONLINE_TITLE = "Home Tunnel is offline", "Home Tunnel is back online"
+
+
+def back_online_detail(since, until):
+    return "The connector reached the relay again" + (f" after {duration(until - since)}." if since and until > since else ".")
+
+
+async def evaluate_outage(alerts, now):
+    """One timeline entry when an outage starts and one when it ends, plus the alert after 3 minutes.
+
+    alerts["outage"] is when the outage on the timeline began; it is set until the recovery is logged.
+    Returns whether `alerts` changed."""
+    if not (read_json(CONNECTION) and TOKEN.exists()):
+        # Unpaired, so there is nothing to recover from.
+        return any([alerts.pop(key, None) for key in ("outage", "offline_notified")])
+    live = read_json(STATUS) or {}
+    offline = connector_offline_for(now)
+    logged = valid_time(alerts.get("outage"))
+    if offline == 0 and live.get("connection") == "connected":
+        last = live.get("last_outage")
+        last = last if isinstance(last, dict) else {}
+        since, until, kind = valid_time(last.get("since")), valid_time(last.get("until")), relayfailure.valid_kind(last.get("failure"))
+        complete = bool(since and until and kind)
+        fresh = complete and until > (valid_time(alerts.get("outage_until")) or 0)
+        if alerts.get("offline_notified"):
+            await notify("offline", ONLINE_TITLE, back_online_detail(logged, until if fresh else now), kind="online")
+        elif logged:
+            log_event("online", ONLINE_TITLE, back_online_detail(logged, until if fresh else now), until if fresh else now)
+        elif fresh:  # it started and ended between two looks
+            log_event("offline", OFFLINE_TITLE, relayfailure.explain(kind), since)
+            log_event("online", ONLINE_TITLE, back_online_detail(since, until), until)
+        else:
+            return False
+        alerts.update({"offline_notified": False, "outage": None})
+        if fresh:
+            alerts["outage_until"] = until
+        return True
+    changed = False
+    kind = relayfailure.valid_kind(live.get("failure")) if live.get("connection") in ("connecting", "disconnected") else None
+    # An alert already sent (by a version without outage entries) has its entry on the timeline.
+    if kind and not logged and not alerts.get("offline_notified"):
+        logged = alerts["outage"] = now - offline
+        log_event("offline", OFFLINE_TITLE, relayfailure.explain(kind), logged)
+        changed = True
+    if offline >= OFFLINE_ALERT_AFTER and not alerts.get("offline_notified"):
+        message = ("The connector has not reached the relay for a few minutes. Home Assistant is not reachable from outside."
+                   + (f" {relayfailure.explain(kind)}" if kind else ""))
+        if logged:
+            await notify("offline", OFFLINE_TITLE, message, log=False)
+        else:
+            await notify("offline", OFFLINE_TITLE, message)
+            alerts["outage"] = now - offline
+        alerts["offline_notified"] = True
+        changed = True
+    return changed
 
 
 async def evaluate_alerts(metrics, now=None):
     now = time.time() if now is None else now
     alerts = read_json(ALERTS, 64 * 1024) or {}
-    changed = False
-    # Tunnel offline / back online.
-    offline = connector_offline_for(now)
-    if offline >= OFFLINE_ALERT_AFTER and not alerts.get("offline_notified"):
-        await notify("offline", "Home Tunnel is offline", "The connector has not reached the relay for a few minutes. Home Assistant is not reachable from outside.")
-        alerts["offline_notified"] = True
-        changed = True
-    elif offline == 0 and alerts.get("offline_notified"):
-        await notify("offline", "Home Tunnel is back online", "The connector reached the relay again.", kind="online")
-        alerts["offline_notified"] = False
-        changed = True
+    changed = await evaluate_outage(alerts, now)
+    if changed:  # saved at once, so a failure further down can't repeat the timeline entry
+        save_json(ALERTS, alerts)
     if metrics:
         # New logins: Home Assistant's login screen completed through the tunnel. A signed-in app or
         # browser reconnecting from another network only renews its token and is not a sign-in.
