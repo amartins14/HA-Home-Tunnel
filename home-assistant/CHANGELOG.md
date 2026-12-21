@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.4
+
+Home Tunnel app 0.8.4. The IIS relay (0.5.7) and the integration (0.4.1) are unchanged.
+
+- 2026-12-21: The relay ZIP now contains `web.config.example` instead of `web.config`, so extracting an update over a working relay no longer overwrites your settings or setup-code hash. On a first install, copy `web.config.example` to `web.config` and then set `HaTunnelBootstrapCodeHash`. To update, follow [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): replace `App_Code`, the `.ashx` files and `robots.txt`, keep your `web.config` and `App_Data`, and merge any new settings from `web.config.example`.
+
 ## 0.8.3
 
 Home Tunnel app 0.8.3, with integration 0.4.1. The IIS relay is unchanged at 0.5.7.
