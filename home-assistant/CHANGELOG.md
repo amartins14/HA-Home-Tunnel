@@ -2,6 +2,12 @@
 
 Release notes for Home Tunnel. This copy is read by Home Assistant Supervisor. Relay releases are installed manually on IIS; the Home Assistant app is updated through Supervisor.
 
+## 0.8.4
+
+Home Tunnel app 0.8.4, with integration 0.4.2. The IIS relay is unchanged at 0.5.7.
+
+- **Privacy: integration 0.4.2.** Downloaded diagnostics no longer include the app's hostname, caller IP addresses, sign-in details, lockdown candidates, country denial records or device labels. The metrics token stays redacted, and totals such as request counts and denials per country are still included. A diagnostics file downloaded with an earlier version may contain these details, so check it before sharing it.
+
 ## 0.8.3
 
 Home Tunnel app 0.8.3, with integration 0.4.1. The IIS relay is unchanged at 0.5.7.
