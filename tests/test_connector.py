@@ -632,14 +632,17 @@ class ConnectorAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await relay.dispatch(json.dumps(poisoned))
 
     async def test_closed_browser_socket_does_not_disconnect_tunnel(self):
-        class ClosedSocket:
+        class ClosedSocket(HomeSocket):
             async def send_str(self, data):
                 raise ConnectionError("closed socket")
         tunnel = FakeTunnel()
-        relay = connector.Connector(tunnel, None)
-        relay.sockets[RID] = ClosedSocket()
-        await relay.dispatch(json.dumps({"type": "ws_data", "id": RID, "kind": "text", "data": base64.b64encode(b"hello").decode()}))
+        relay = connector.Connector(tunnel, HomeSockets(ClosedSocket()))
+        await relay.dispatch(ws_open(RID))
+        await until(lambda: RID in relay.sockets)
+        await relay.dispatch(ws_data(RID, b"hello"))
+        await until(lambda: not relay.jobs)
         self.assertNotIn(RID, relay.sockets)
+        self.assertEqual([frame["type"] for frame in tunnel.sent], ["ws_ready", "ws_close"])
         self.assertFalse(tunnel.closed)
         await relay.dispatch(json.dumps({"type": "pong"}))
 
@@ -1097,6 +1100,330 @@ class StalledSocketTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(connector, "HEARTBEAT_INTERVAL", 0.05), patch.object(connector.METRICS, "audit_ok", False):
             await self.tunnel(silent, None)
             await asyncio.wait_for(asyncio.shield(self.running), 5)
+
+
+def ws_open(number): return json.dumps({"type": "ws_open", "id": number, "path": "/api/websocket", "headers": {}, "native_client": True})
+def ws_data(number, data, kind="text"): return json.dumps({"type": "ws_data", "id": number, "kind": kind, "data": base64.b64encode(data).decode()})
+def ws_close(number): return json.dumps({"type": "ws_close", "id": number})
+
+
+async def until(condition, timeout=5):
+    async with asyncio.timeout(timeout):
+        while not condition(): await asyncio.sleep(0.002)
+
+
+class HomeSocket:
+    """A Home Assistant WebSocket whose sends and close finish only while their gate is open."""
+    def __init__(self, sends=True, closes=True):
+        self.sends, self.closes, self.closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        if sends: self.sends.set()
+        if closes: self.closes.set()
+        self.got, self.close_calls = [], 0
+    async def __aenter__(self): return self
+    async def __aexit__(self, *args): await self.close()
+    async def send(self, data):
+        await self.sends.wait()
+        self.got.append(data)
+    send_str = send_bytes = send
+    async def close(self):
+        self.close_calls += 1
+        await self.closes.wait()
+        if not self.closed.is_set(): self.got.append("close")
+        self.closed.set()
+    def __aiter__(self): return self
+    async def __anext__(self):
+        await self.closed.wait()
+        raise StopAsyncIteration
+
+
+class HomeSockets:
+    """Hands out the given sockets, then normal ones; None never finishes connecting."""
+    def __init__(self, *sockets): self.sockets, self.opened = list(sockets), []
+    async def ws_connect(self, *args, **kwargs):
+        socket = self.sockets.pop(0) if self.sockets else HomeSocket()
+        self.opened.append(socket)
+        if socket is None: await asyncio.sleep(3600)
+        return socket
+    def request(self, *args, **kwargs): return Response()
+
+
+class SlowHomeAssistantReceiveLoopTests(unittest.IsolatedAsyncioTestCase):
+    """The original defect, with the real time limits."""
+    async def check(self, slow, stall):
+        tunnel, other = FakeTunnel(), HomeSocket()
+        relay = connector.Connector(tunnel, HomeSockets(slow, other))
+        for number in (1, 2):
+            await relay.dispatch(ws_open(rid(number)))
+            await until(lambda: rid(number) in relay.sockets)
+        event = asyncio.Event()
+        relay.http_acks[rid(4)] = (0, event)
+        relay.last_pong = 0
+        try:
+            async with asyncio.timeout(2):
+                await relay.dispatch(stall)
+                await asyncio.sleep(0.02)  # the send or close is now stuck
+                await relay.dispatch('{"type":"pong"}')
+                await relay.dispatch(json.dumps({"type": "http_ack", "id": rid(4), "sequence": 0}))
+                await relay.dispatch(json.dumps(request(id=rid(3))))
+                await relay.dispatch(ws_data(rid(2), b"hi"))
+                await until(lambda: other.got == ["hi"] and any(frame.get("id") == rid(3) for frame in tunnel.sent))
+            self.assertTrue(event.is_set())
+            self.assertGreater(relay.last_pong, 0)
+            self.assertFalse(tunnel.closed)
+            self.assertIn(rid(1), relay.jobs, "the slow socket must really still be stuck")
+        finally:
+            jobs = [task for _, task in relay.jobs.values()]
+            slow.sends.set(); slow.closes.set()
+            for job in jobs: job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+
+    async def test_a_send_that_never_finishes_holds_up_nothing_else(self):
+        await self.check(HomeSocket(sends=False), ws_data(rid(1), b"stuck"))
+
+    async def test_a_close_that_never_finishes_holds_up_nothing_else(self):
+        await self.check(HomeSocket(closes=False), ws_close(rid(1)))
+
+
+class LocalQueueTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.multiple(connector, LOCAL_SEND_TIMEOUT=0.2, LOCAL_CLOSE_TIMEOUT=0.2))
+        self.tasks = set()
+
+    async def start(self, *sockets):
+        """A connector with these sockets open as rid(0), rid(1), ..."""
+        self.tasks = asyncio.all_tasks()
+        self.tunnel = FakeTunnel()
+        relay = connector.Connector(self.tunnel, HomeSockets(*sockets))
+        for number in range(len(sockets)):
+            await relay.dispatch(ws_open(rid(number)))
+            await until(lambda: rid(number) in relay.sockets)
+        return relay
+
+    def closes(self): return [frame["id"] for frame in self.tunnel.sent if frame["type"] == "ws_close"]
+
+    async def assert_clean(self, relay):
+        """Nothing is left once every job ended: no task, socket or counted byte."""
+        await until(lambda: not relay.jobs)
+        await until(lambda: asyncio.all_tasks() <= self.tasks)
+        self.assertFalse(relay.sockets or relay.closing)
+        self.assertEqual(relay.local_queued, 0)
+        self.assertFalse(self.tunnel.closed)
+
+    async def test_messages_keep_their_order_and_the_close_comes_last(self):
+        slow = HomeSocket(sends=False)
+        relay = await self.start(slow)
+        for data, kind in ((b"1", "text"), (b"\xff", "binary"), ("\u00e9".encode(), "text"), (b"", "binary")):
+            await relay.dispatch(ws_data(rid(0), data, kind))
+        await relay.dispatch(ws_close(rid(0)))
+        await relay.dispatch(ws_data(rid(0), b"late"))
+        await relay.dispatch(ws_close(rid(0)))
+        await asyncio.sleep(0.02)
+        self.assertEqual((slow.got, slow.close_calls), ([], 0))
+        slow.sends.set()
+        await self.assert_clean(relay)
+        self.assertEqual(slow.got, ["1", b"\xff", "\u00e9", b"", "close"])
+        self.assertEqual(self.closes(), [rid(0)])
+
+    async def test_one_socket_over_its_limit_ends_alone(self):
+        slow, other = HomeSocket(sends=False), HomeSocket()
+        relay = await self.start(slow, other)
+        with patch.object(connector, "LOCAL_QUEUE_LIMIT", 1024), self.assertLogs(connector.LOG, logging.INFO) as logs:
+            for _ in range(4): await relay.dispatch(ws_data(rid(0), b""))  # empty messages count as 256 bytes
+            self.assertEqual(relay.local_queued, 1024)
+            self.assertIn(rid(0), relay.sockets)
+            await relay.dispatch(ws_data(rid(0), b"SENTINEL"))
+            self.assertEqual(relay.local_queued, 0, "freed at once")
+            await until(lambda: rid(0) not in relay.jobs)
+        self.assertNotIn("SENTINEL", "".join(logs.output))
+        self.assertEqual(self.closes(), [rid(0)])
+        await relay.dispatch(ws_data(rid(1), b"fine"))
+        await until(lambda: other.got == ["fine"])
+        await relay.dispatch(ws_close(rid(1)))
+        await self.assert_clean(relay)
+
+    async def test_the_largest_message_is_accepted_on_an_idle_socket_and_the_largest_queue_makes_room(self):
+        sockets = [HomeSocket(sends=False) for _ in range(4)]
+        relay = await self.start(*sockets)
+        largest = bytes(policy.MAX_WS)
+        for number, count in ((0, 2), (1, 1)):
+            for _ in range(count): await relay.dispatch(ws_data(rid(number), largest, "binary"))
+        await relay.dispatch(ws_data(rid(2), bytes(connector.LOCAL_QUEUE_TOTAL - 3 * policy.MAX_WS), "binary"))
+        self.assertEqual(relay.local_queued, connector.LOCAL_QUEUE_TOTAL)
+        await relay.dispatch(ws_data(rid(3), largest, "binary"))
+        self.assertEqual(set(relay.sockets), {rid(1), rid(2), rid(3)})
+        self.assertLessEqual(relay.local_queued, connector.LOCAL_QUEUE_TOTAL)
+        for socket in sockets: socket.sends.set()
+        await until(lambda: sockets[3].got == [largest] and relay.local_queued == 0)
+        self.assertEqual(self.closes(), [rid(0)])
+        for number in (1, 2, 3): await relay.dispatch(ws_close(rid(number)))
+        await self.assert_clean(relay)
+
+    async def test_a_failed_or_late_send_ends_only_that_session(self):
+        class Fails(HomeSocket):
+            async def send_str(self, data): raise RuntimeError("SENTINEL")
+        for bad in (Fails(), HomeSocket(sends=False), HomeSocket(sends=False, closes=False)):
+            with self.subTest(bad=type(bad).__name__), self.assertLogs(connector.LOG, logging.INFO) as logs:
+                other = HomeSocket()
+                relay = await self.start(bad, other)
+                for _ in range(3): await relay.dispatch(ws_data(rid(0), b"PAYLOAD"))
+                await until(lambda: rid(0) not in relay.jobs)
+                self.assertEqual(self.closes(), [rid(0)])
+                await relay.dispatch(ws_data(rid(1), b"fine"))
+                await until(lambda: other.got == ["fine"])
+                await relay.dispatch(ws_close(rid(1)))
+                await self.assert_clean(relay)
+                self.assertEqual(self.closes(), [rid(0), rid(1)])
+                self.assertEqual({record.getMessage() for record in logs.records} - {"Browser socket did not close in time"},
+                                 {"Browser socket unavailable; closing only its session"})
+
+    async def test_a_reload_is_not_refused_while_old_sockets_close(self):
+        for old in ([HomeSocket(closes=False) for _ in range(8)], [HomeSocket(sends=False) for _ in range(8)]):
+            relay = await self.start(*old)
+            await relay.dispatch(ws_open(rid(50)))
+            self.assertEqual(self.closes(), [rid(50)], "eight open sockets are still the limit")
+            for number in range(8):
+                await relay.dispatch(ws_data(rid(number), b"x"))
+                await relay.dispatch(ws_close(rid(number)))
+            for number in range(100, 108): await relay.dispatch(ws_open(rid(number)))
+            await until(lambda: len(relay.sockets) == 8)
+            self.assertEqual(set(relay.sockets), {rid(number) for number in range(100, 108)})
+            for number in range(100, 108): await relay.dispatch(ws_close(rid(number)))
+            await self.assert_clean(relay)
+            self.assertEqual(len(self.closes()), 17)
+
+    async def test_open_and_close_cycles_stay_bounded(self):
+        with patch.object(connector, "LOCAL_SEND_TIMEOUT", 30):  # nothing may depend on time running out
+            relay = await self.start()
+            relay.local.sockets = [HomeSocket(closes=False) for _ in range(100)]
+            most = 0
+            for number in range(100):
+                await relay.dispatch(ws_open(rid(number)))
+                await until(lambda: rid(number) in relay.sockets)
+                await relay.dispatch(ws_close(rid(number)))
+                most = max(most, len(relay.jobs))
+            self.assertLessEqual(most, connector.MAX_CLOSING + connector.MAX_WEBSOCKETS)
+            # Without ever letting another task run, and for sockets that never connect.
+            relay.local.sockets = [None] * 100
+            for number in range(200, 300):
+                await relay.dispatch(ws_open(rid(number)))
+                await relay.dispatch(ws_close(rid(number)))
+            self.assertLessEqual(len(relay.jobs), connector.MAX_SESSIONS)
+            for socket in relay.local.opened:
+                if socket: socket.closes.set()
+            await self.assert_clean(relay)
+
+    async def test_a_browser_that_leaves_while_connecting_frees_its_place(self):
+        relay = await self.start()
+        relay.local.sockets = [None] * 8
+        for number in range(8): await relay.dispatch(ws_open(rid(number)))
+        await until(lambda: len(relay.local.opened) == 8)
+        for number in range(8): await relay.dispatch(ws_close(rid(number)))
+        await relay.dispatch(ws_open(rid(9)))
+        await until(lambda: list(relay.sockets) == [rid(9)])
+        await relay.dispatch(ws_close(rid(9)))
+        await self.assert_clean(relay)
+
+    async def test_losing_the_tunnel_leaves_nothing_behind(self):
+        sockets = [HomeSocket(sends=False, closes=False), HomeSocket(sends=False), HomeSocket(closes=False), HomeSocket()]
+        relay = await self.start(*sockets)
+        for number in range(4): await relay.dispatch(ws_data(rid(number), b"x"))
+        for number in (0, 2): await relay.dispatch(ws_close(rid(number)))
+        self.assertGreater(relay.local_queued, 0)
+        class Ended:
+            def __aiter__(self): return self
+            async def __anext__(self): raise StopAsyncIteration
+            async def close(self): pass
+        relay.tunnel = Ended()
+        await asyncio.wait_for(relay.run(), 5)
+        await self.assert_clean(relay)
+
+    async def test_malformed_data_still_drops_the_tunnel(self):
+        relay = await self.start(HomeSocket())
+        good = json.loads(ws_data(rid(0), b"x"))
+        for change in ({"data": "%%%"}, {"data": base64.b64encode(b"\xff").decode()}, {"kind": "other"},
+                       {"data": base64.b64encode(bytes(policy.MAX_WS + 1)).decode()}):
+            with self.subTest(change=str(change)[:40]), self.assertRaises(policy.ProtocolError):
+                await relay.dispatch(json.dumps({**good, **change}))
+        await relay.dispatch(ws_close(rid(0)))
+        await self.assert_clean(relay)
+
+
+class StalledHomeAssistantTests(unittest.IsolatedAsyncioTestCase):
+    """The same over real WebSockets to a server with one handler that never reads."""
+    async def asyncSetUp(self):
+        self.got, self.gone, self.sockets = [], asyncio.Event(), []
+        async def stuck(request):
+            ws = web.WebSocketResponse(max_msg_size=policy.MAX_WS); await ws.prepare(request)
+            request.transport.pause_reading()
+            await asyncio.sleep(3600)
+        async def echo(request):
+            ws = web.WebSocketResponse(max_msg_size=policy.MAX_WS); await ws.prepare(request)
+            async for message in ws:
+                self.got.append(message.data)
+                await ws.send_str("echo")
+            self.got.append(ws.close_code)
+            self.gone.set()
+            return ws
+        app = web.Application(); app.router.add_get("/stuck", stuck); app.router.add_get("/echo", echo)
+        runner = web.AppRunner(app, shutdown_timeout=0.1); await runner.setup(); self.addAsyncCleanup(runner.cleanup)
+        site = web.TCPSite(runner, "127.0.0.1", 0); await site.start()
+        self.session = aiohttp.ClientSession(); self.addAsyncCleanup(self.session.close)
+        base, tests, routes = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}", self, ["/stuck", "/echo"]
+        class Local:
+            async def ws_connect(self, url, **options):
+                tests.sockets.append(await tests.session.ws_connect(base + routes.pop(0), **options))
+                return tests.sockets[-1]
+        self.tunnel = FakeTunnel()
+        self.relay = connector.Connector(self.tunnel, Local())
+        for number in (0, 1):
+            await self.relay.dispatch(ws_open(rid(number)))
+            await until(lambda: rid(number) in self.relay.sockets)
+
+    async def fill(self):
+        """Queue until the connection really is stuck."""
+        self.transport = self.sockets[0]._writer.transport
+        for _ in range(100):  # how much the kernel takes first depends on the platform
+            await self.relay.dispatch(ws_data(rid(0), bytes(1024 * 1024), "binary"))
+            await asyncio.sleep(0.02)
+            if self.transport.get_write_buffer_size() and self.relay.local_queued > 1024 * 1024: break
+        await asyncio.sleep(0.1)
+        self.assertGreater(self.transport.get_write_buffer_size(), 0)
+        self.assertGreater(self.relay.local_queued, 1024 * 1024)
+
+    async def check_cut(self):
+        """The stuck connection is gone, not left waiting to flush, while the other one still works."""
+        await until(lambda: rid(0) not in self.relay.jobs)
+        self.assertTrue(self.sockets[0].closed)
+        await until(lambda: self.transport.get_extra_info("socket").fileno() == -1)
+        self.assertEqual(len(self.session.connector._acquired), 1)
+        self.assertEqual([frame["id"] for frame in self.tunnel.sent if frame["type"] == "ws_close"], [rid(0)])
+        for data in (b"1", b"2"): await self.relay.dispatch(ws_data(rid(1), data))
+        await self.relay.dispatch(ws_close(rid(1)))
+        await asyncio.wait_for(self.gone.wait(), 5)
+        self.assertEqual(self.got, ["1", "2", 1000], "a normal close, after the data")
+        await until(lambda: not self.relay.jobs)
+        self.assertFalse(self.session.connector._acquired)
+        self.assertFalse(self.tunnel.closed)
+
+    async def test_a_stuck_send_is_cut(self):
+        with patch.object(connector, "LOCAL_SEND_TIMEOUT", 0.6):
+            await self.fill()
+            await self.check_cut()
+
+    async def test_a_stuck_close_is_cut(self):
+        with patch.object(connector, "LOCAL_SEND_TIMEOUT", 0.8):
+            await self.fill()
+            await self.relay.dispatch(ws_close(rid(0)))
+            await self.check_cut()
+
+    async def test_losing_the_tunnel_does_not_wait_for_a_stuck_socket(self):
+        await self.fill()
+        self.relay.stop_sending()
+        jobs = [task for _, task in self.relay.jobs.values()]
+        for job in jobs: job.cancel()
+        await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), 2)
+        await until(lambda: self.transport.get_extra_info("socket").fileno() == -1)
+        self.assertEqual(self.relay.local_queued, 0)
 
 
 if __name__ == "__main__": unittest.main(verbosity=2)
