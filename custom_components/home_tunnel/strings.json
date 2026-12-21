@@ -16,6 +16,13 @@
         "data": {
           "token": "Metrics token"
         }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Home Tunnel",
+        "description": "The Home Tunnel app rejected the stored metrics token. Enter the metrics_token from the app's Configuration tab. If that is empty, copy the generated token from /data/state/metrics-token.txt in the app.",
+        "data": {
+          "token": "Metrics token"
+        }
       }
     },
     "error": {
@@ -24,7 +31,8 @@
       "cannot_connect": "Cannot reach the Home Tunnel metrics endpoint."
     },
     "abort": {
-      "already_configured": "This Home Tunnel endpoint is already configured."
+      "already_configured": "This Home Tunnel endpoint is already configured.",
+      "reauth_successful": "The metrics token was updated."
     }
   }
 }
