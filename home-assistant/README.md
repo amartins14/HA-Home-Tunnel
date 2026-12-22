@@ -17,6 +17,8 @@ You also need a relay: a Windows IIS site with ASP.NET Framework 4.8, WebSockets
 
 **In the app**
 
+The app does this work. You set up blocking, country rules and notifications in the integration's panel.
+
 - One outgoing connection to your relay, forwarding to Home Assistant only.
 - Blocking at the relay by address or range, automatically after repeated failures, or by country.
 - App web UIs through the tunnel: Zigbee2MQTT, Node-RED, ESPHome and others.

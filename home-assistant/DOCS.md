@@ -126,7 +126,7 @@ Then turn on **Forwarding** and sign in from a phone on mobile data to check it 
 
 ## Overview
 
-- **Status:** the title of the first card: *Online*, *Online, needs attention*, *Forwarding off*, *Connector offline* or *Public check failing*.
+- **Status:** the title of the status card: *Online*, *Online, needs attention*, *Forwarding off*, *Connector offline* or *Public check failing*.
 - **Uptime strip:** the last 24 hours in 15-minute slices: green when online, amber when forwarding was off, red when the connector was offline, grey when the app wasn't running. Each slice shows its worst minute; hover one for its time.
 - **Forwarding:** the switch that lets the public address reach Home Assistant. It changes at once: if you're using the panel through the tunnel, turning it off disconnects you, and you have to turn it on again from your local network.
 - **Public URL and versions:** the address to open (with **Copy** and **Open**) and the relay and app versions.

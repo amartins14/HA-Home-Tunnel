@@ -57,6 +57,9 @@ It has three parts, and you need all of them:
 
 **Home Assistant app**
 
+The app does this work. You set up blocking, lockdown, country rules and notifications in the
+integration's panel.
+
 | | |
 |---|---|
 | 🔌 **Outgoing only** | One outgoing, encrypted WebSocket to your relay, forwarding to one fixed Home Assistant address. |
@@ -127,7 +130,7 @@ IIS site's root, then copy `web.config.example` to `web.config`. The ZIP never c
 `web.config`, so an update can't overwrite yours. The
 [relay deployment guide](docs/RELAY-DEPLOYMENT.md) has the IIS settings.
 
-### 4. Pair and turn on
+### 4. Pair and turn on, in the integration's panel
 
 1. Open **Home Tunnel** from the sidebar and **Create setup code**.
 2. Paste the `HaTunnelBootstrapCodeHash` line it gives you into the relay's `web.config`.
