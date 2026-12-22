@@ -6,7 +6,7 @@ Release notes for Home Tunnel. Relay releases are installed manually on IIS; the
 
 Home Tunnel app 0.11.3. The IIS relay (0.5.9) and the integration (0.6.1) are unchanged.
 
-- Fix: the certificate shown for the relay, and its warnings, now describe the server the tunnel is on. When Home Assistant's DNS gave an outdated address, for example that of the relay's previous host, the check could report that server's expiry date or a "not trusted" warning for up to 6 hours. While the tunnel is connected, the app now checks the address where the relay answered. It checks again within about 30 seconds if the tunnel then connects at a different address. While there is no tunnel, it checks the address the name lookup gives.
+- Fix: the certificate shown for the relay, and its warnings, now describe the server the tunnel is on. When Home Assistant's DNS gave an outdated address, the check could report the expiry date of the server at that address or a "not trusted" warning for up to 6 hours. While the tunnel is connected, the app now checks the address where the relay answered. It checks again within about 30 seconds if the tunnel then connects at a different address. While there is no tunnel, it checks the address the name lookup gives.
 
 ## 0.11.2
 
@@ -26,7 +26,7 @@ Home Tunnel app 0.11.1. The IIS relay (0.5.9) and the integration (0.6.0) are un
 
 Home Tunnel app 0.11.0. The IIS relay (0.5.9) and the integration (0.6.0) are unchanged.
 
-- Fix: the tunnel keeps working when the relay's name leads to the wrong server. On 2026-12-21 a home router kept answering with the address of the relay's previous server for about 5 minutes at a time. The app's public check went there and failed twice, so it closed a tunnel that was working and then couldn't reconnect. The app now remembers the last address where the relay answered on a tunnel. When a fresh lookup leads to a server that doesn't accept the app, it tries the remembered address, for the tunnel, the public check and its other relay requests. If you really move the relay, the tunnel follows as soon as the new one accepts the app's key.
+- Fix: the tunnel keeps working when the relay's name leads to the wrong server. A DNS server could answer with an outdated address for the relay for a while. The app's public check went there and failed twice, so it closed a tunnel that was working and then couldn't reconnect. The app now remembers the last address where the relay answered on a tunnel. When a fresh lookup leads to a server that doesn't accept the app, it tries the remembered address, for the tunnel, the public check and its other relay requests. If you really move the relay, the tunnel follows as soon as the new one accepts the app's key.
 - Fix: the same address is used when the lookup fails or takes longer than 3 seconds, and then for the certificate check too. The relay's HTTPS certificate is always checked against its host name. The address is kept in the app's private data, is still there after a restart, and is removed when you unpair.
 - If a lookup fails and no address is remembered yet, the public check is skipped instead of counting towards a reconnect.
 - Fix: the tunnel comes back within about 10 seconds of the relay being available again, for example after a relay update. The wait between attempts could grow to 30 seconds, and stayed there after a working connection ended with an error. It is now at most about 9 seconds, and starts again at 2 seconds after any connection the relay answered on. This stays under the relay's limit of 10 connections a minute.
@@ -81,7 +81,7 @@ Home Tunnel app 0.8.6, with relay 0.5.8. The integration is unchanged at 0.4.2. 
 
 Home Tunnel app 0.8.5. The IIS relay (0.5.7) and the integration (0.4.2) are unchanged.
 
-- 2026-12-21: The relay ZIP now contains `web.config.example` instead of `web.config`, so extracting an update over a working relay no longer overwrites your settings or setup-code hash. On a first install, copy `web.config.example` to `web.config` and then set `HaTunnelBootstrapCodeHash`. To update, follow [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): replace `App_Code`, the `.ashx` files and `robots.txt`, keep your `web.config` and `App_Data`, and merge any new settings from `web.config.example`.
+- The relay ZIP now contains `web.config.example` instead of `web.config`, so extracting an update over a working relay no longer overwrites your settings or setup-code hash. On a first install, copy `web.config.example` to `web.config` and then set `HaTunnelBootstrapCodeHash`. To update, follow [Updating the IIS relay](https://github.com/amartins14/HA-Home-Tunnel/blob/main/docs/RELAY-DEPLOYMENT.md#updating-the-iis-relay): replace `App_Code`, the `.ashx` files and `robots.txt`, keep your `web.config` and `App_Data`, and merge any new settings from `web.config.example`.
 
 ## 0.8.4
 
@@ -193,7 +193,7 @@ Home Tunnel app 0.8.0, with integration 0.4.0. The IIS relay is unchanged at 0.5
 
 ## 0.7.8
 
-- Relay 0.5.3: pass Home Assistant's `X-Frame-Options` and `Content-Security-Policy` through to the browser, and set `Strict-Transport-Security` on what the relay serves over HTTPS. Earlier relays dropped these, so the tunnelled frontend had no clickjacking or HSTS protection. From a pen test of the staging relay.
+- Relay 0.5.3: pass Home Assistant's `X-Frame-Options` and `Content-Security-Policy` through to the browser, and set `Strict-Transport-Security` on what the relay serves over HTTPS. Earlier relays dropped these, so the tunnelled frontend had no clickjacking or HSTS protection.
 - Let crawlers fetch the IIS relay so they can read its no-index response header.
 - Add an app icon and logo for the Home Assistant app store, and rewrite the README, app documentation and architecture guide with screenshots, badges and My Home Assistant buttons.
 

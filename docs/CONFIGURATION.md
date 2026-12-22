@@ -8,13 +8,13 @@ Set these through the Home Assistant app configuration UI:
 | --- | --- | --- |
 | `homeassistant_url` | Defaults automatically | Advanced override for the HA server this connector may reach. Normal installs use `http://homeassistant:8123`. No path, query, credentials, or fragment. |
 | `metrics_token` | 64 lowercase hexadecimal characters | Shared key the Home Tunnel integration presents on ports 8099 and 8100. Needed by the required integration: when blank, the app generates one in `/data/state/metrics-token.txt`, which you must [copy out yourself](#installing-the-integration). |
-| `geolocation_lookup` | `false` by default | Enables city/region lookups for public caller IPs through ipapi.co (*Show city names*). The provider receives each IP looked up. Results are cached in memory for 24 hours, with a 200-new-IP daily cap. Countries don't use this. It can also be changed in the dashboard Settings page; changing this app option later resets the dashboard value. |
+| `geolocation_lookup` | `false` by default | Enables city/region lookups for public caller IPs through ipapi.co (*Show city names*). The provider receives each IP looked up. Results are cached in memory for 24 hours, with a 200-new-IP daily cap. Countries don't use this. It can also be changed on the panel's Settings tab; changing this app option later resets the dashboard value. |
 | `forward_client_ip` | `false` by default | Sends each visitor's real address to Home Assistant as `X-Forwarded-For`, so *Local network only* users, login bans and logs work correctly behind the tunnel. Needs a matching trusted-proxy setting in Home Assistant (the `172.30.32.0/23` add-on network, in *Settings → System → Network*) and relay 0.5.5 or later. The app's **Documentation** tab has the full setup. |
 | `websocket_limit_mb` | `8` by default (1–8) | Largest single WebSocket message the tunnel passes. Large frontend replies, such as the add-on store catalogue, need headroom here; lower it only to cap memory use. |
 | `request_limit_mb` | `4` by default (1–4) | Largest request body the tunnel passes. |
 | `response_limit_mb` | `64` by default (1–64) | Largest response the tunnel passes. |
 
-Caller IP history is stored in the app's private state for up to 30 days and capped at 2,048 addresses. The Activity page can search and filter callers and clear the stored history. *Signed in to HA* is recorded only after the connector observes Home Assistant's `auth_ok` WebSocket response; *No sign-in seen* means no such response was observed.
+Caller IP history is stored in the app's private state for up to 30 days and capped at 2,048 addresses. The panel's **Activity** tab searches and filters callers, and **Settings → Maintenance → Clear caller history** clears it. A caller shows *Signed in* only after the connector observes Home Assistant's `auth_ok` WebSocket response; *Not signed in* means no such response was observed.
 
 Enter the public HTTPS URL once, in the setup steps on the dashboard's Overview tab. It derives the relay WebSocket address and the browser-facing origin from that URL. The app connects to Home Assistant automatically at `http://homeassistant:8123`; only change `homeassistant_url` in the app's Configuration tab for an unusual network layout.
 
@@ -31,20 +31,21 @@ The Home Tunnel integration is required: its panel is the only UI.
    ```
 
    A `metrics-token.txt` in the app configuration folder takes precedence over the generated token.
-2. Install the integration through HACS and restart Home Assistant.
+2. Install the integration through the Marketplace (or HACS) and restart Home Assistant.
 3. Add **Home Tunnel** under **Settings → Devices & services** and enter the app's hostname, port `8100` and the token.
 
-## Dashboard settings
+## Panel settings (integration)
 
-The **Settings** tab of the Home Tunnel panel holds settings that change while it runs and are stored in private app data:
+The integration's **Home Tunnel** panel holds the settings that change while the tunnel runs. They are stored in the app's private data:
 
-- **What the tunnel lets through**: read-only. Lists the requests and WebSockets that reach Home Assistant and whether Companion app connections are on. The rules are built into the relay and the connector, not settings.
-- **Automatic lockdown**: on by default. Blocks an address at the relay for 60 minutes after 20 denied (401/403) answers or 15 login attempts (`POST /auth/login_flow`) in 10 minutes. Thresholds and duration can be changed. Addresses with a confirmed Home Assistant sign-in are never blocked automatically.
-- **Countries and locations** (the Security tab's *Country rule* and Settings → *Locations*): countries come from DB-IP's free country database, downloaded to `/data/state/dbip-country-lite.csv.gz` on first start and then monthly, and looked up inside the app. A country rule can block listed countries or allow only listed ones; each address is checked within about 15 seconds of being seen, so its first requests still get through. The rule applies to addresses with a confirmed Home Assistant sign-in too. *Travel mode* lets a country through for up to 90 days and then ends by itself. *Show city names* (ipapi.co, off by default) adds approximate cities to Activity and is not needed for country rules.
-- **Notifications**: off until you pick where they go: Home Assistant's notification bell (`persistent_notification`) or any `notify.*` service. Each alert type can be turned off.
-- **Connector key** rotation and **Unpair**.
+- **Automatic lockdown** (**Security** tab): on by default. Blocks an address at the relay for 60 minutes after 20 denied (401/403) answers or 15 login attempts (`POST /auth/login_flow`) in 10 minutes. Thresholds and duration can be changed. Addresses with a confirmed Home Assistant sign-in are never blocked automatically.
+- **Blocked addresses** (**Security** tab): up to 256 addresses or ranges (no wider than /8 for IPv4 or /16 for IPv6).
+- **Country rule** (**Security** tab): block listed countries or allow only listed ones. The connector checks each request as it arrives against DB-IP's offline country database and denies it at once; no per-address block is created. The rule applies to addresses with a confirmed Home Assistant sign-in too. A caller gets through while the database isn't loaded or when the address has no known country. *Travel mode* lets a country through for up to 90 days and then ends by itself.
+- **Locations** (**Settings** tab): the country database is downloaded to `/data/state/dbip-country-lite.csv.gz` on first start and then monthly. *Show city names* (ipapi.co, off by default) is not needed for country rules, and the current panel neither requests nor displays cities.
+- **Notifications** (**Settings** tab): off until you pick where they go: Home Assistant's notification bell (`persistent_notification`) or any `notify.*` service. Each alert type can be turned off.
+- **Connector key** rotation and **Unpair** (**Settings** tab).
 
-Blocked addresses are managed on the **Activity** tab. Up to 256 addresses or ranges (no wider than /8 for IPv4 or /16 for IPv6) can be blocked. Per-minute traffic history is kept for 24 hours in `/data/state/traffic-history.json`.
+Per-minute traffic history is kept for 24 hours in `/data/state/traffic-history.json`.
 
 ## Private key files
 
@@ -56,6 +57,6 @@ The relay stores its permanent key verifier and forwarding state in `App_Data`; 
 
 `relay/web.config` contains IIS routing and security settings plus the per-install `HaTunnelBootstrapCodeHash`. The public origin, pairing state, connector key verifier, and forwarding toggle are stored through the relay's private state store and managed by the app UI.
 
-Native HA Companion clients remain disabled in the shipped configuration (`HaTunnelNativeClientsEnabled`). The dashboard shows the relay's current value.
+Native HA Companion clients remain disabled in the shipped configuration (`HaTunnelNativeClientsEnabled`).
 
 Configure HTTPS certificates and HTTP-to-HTTPS redirection in IIS or the upstream proxy. The relay itself rejects non-HTTPS requests and requests sent to a different host.

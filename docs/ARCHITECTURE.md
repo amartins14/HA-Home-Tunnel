@@ -47,7 +47,7 @@ In the other direction, the connector's receive loop never waits for Home Assist
 
 - pairing, finalizing, and finishing interrupted key rotations;
 - checking the relay version every 5 minutes and its HTTPS certificate every 6 hours;
-- every 15 seconds: applying automatic lockdown and country rules, sending the block list to the relay when it changes, and raising notifications;
+- every 15 seconds: applying automatic lockdown, sending the block list to the relay when it changes, and raising notifications;
 - every minute: fetching the relay's refused WebSocket list for the Activity page;
 - monthly: downloading DB-IP's free country database, which `countrydb.py` loads into compact arrays (about 15 MB) for offline country lookups.
 
@@ -72,7 +72,9 @@ The code itself is never sent. Rotation asks the relay for a new key, which work
 
 ## Blocking
 
-The app owns the block list: manual blocks, automatic lockdowns and country blocks. It sends the whole list to the relay whenever it changes and every 5 minutes. The relay enforces it before anything else, including the forwarding check, and re-reads it every 30 seconds so every IIS worker agrees. Lockdown and country rules need data only the app has: which addresses signed in to Home Assistant, failed requests per caller, and locations. That's why they run in the app, not the relay.
+The app owns the block list: manual blocks and automatic lockdowns. It sends the whole list to the relay whenever it changes and every 5 minutes. The relay enforces it before anything else, including the forwarding check, and re-reads it every 30 seconds so every IIS worker agrees. Lockdown needs data only the app has: which addresses signed in to Home Assistant and failed requests per caller. That's why it runs in the app, not the relay.
+
+Country rules don't use the block list. The service writes the rule to `/data/state/country-policy.json`, and the connector checks each request's address against the offline country database as it arrives, denying it before it reaches Home Assistant.
 
 ## Hosting
 
